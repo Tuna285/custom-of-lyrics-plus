@@ -63,12 +63,20 @@ const emptyLine = {
     text: [],
 };
 
-const useTrackPosition = (callback) => {
+const getSyncedPlaybackPosition = () => {
+    const progress = typeof Spicetify !== "undefined" ? Spicetify.Player?.getProgress?.() || 0 : 0;
+    const visual = typeof CONFIG !== "undefined" ? CONFIG.visual || {} : {};
+    return progress + (visual["global-delay"] || 0) + (visual.delay || 0);
+};
+
+const useTrackPosition = (callback, enabled = true) => {
     const callbackRef = useRef();
     const rafIdRef = useRef();
     callbackRef.current = callback;
 
     useEffect(() => {
+        if (!enabled) return;
+
         let lastTime = 0;
         const updatePosition = (currentTime) => {
             // Throttle to ~60fps (16ms) instead of running every frame
@@ -84,9 +92,68 @@ const useTrackPosition = (callback) => {
         return () => {
             if (rafIdRef.current) {
                 cancelAnimationFrame(rafIdRef.current);
+                rafIdRef.current = null;
             }
         };
-    }, []);
+    }, [enabled]);
+};
+
+const KaraokeActiveLine = ({ text, startTime }) => {
+    const wordRefs = useRef([]);
+    const lastPosRef = useRef(null);
+    const wordsWithStart = useMemo(() => {
+        let cursor = startTime;
+        return text.map(({ word, time }) => {
+            const entry = { word, time, wordStart: cursor };
+            cursor += time;
+            return entry;
+        });
+    }, [text, startTime]);
+
+    const syncWords = useCallback((pos) => {
+        wordRefs.current.length = wordsWithStart.length;
+        for (let i = 0; i < wordsWithStart.length; i++) {
+            const el = wordRefs.current[i];
+            if (!el) continue;
+            const isWordActive = pos >= wordsWithStart[i].wordStart;
+            el.classList.toggle("lyrics-lyricsContainer-Karaoke-WordActive", isWordActive);
+            el.style.transition = isWordActive ? "" : "all 0s linear";
+        }
+    }, [wordsWithStart]);
+
+    react.useLayoutEffect(() => {
+        const pos = getSyncedPlaybackPosition();
+        lastPosRef.current = pos;
+        syncWords(pos);
+    }, [syncWords]);
+
+    useTrackPosition(() => {
+        const nextPos = getSyncedPlaybackPosition();
+        const isPaused = typeof Spicetify !== "undefined" ? Spicetify.Player?.data?.is_paused : false;
+        if (isPaused && nextPos === lastPosRef.current) return;
+        lastPosRef.current = nextPos;
+        syncWords(nextPos);
+    }, true);
+
+    const initialPos = getSyncedPlaybackPosition();
+    return wordsWithStart.map(({ word, time, wordStart }, index) => {
+        const isWordActive = initialPos >= wordStart;
+        return react.createElement(
+            "span",
+            {
+                key: index,
+                ref: (el) => {
+                    wordRefs.current[index] = el;
+                },
+                className: `lyrics-lyricsContainer-Karaoke-Word${isWordActive ? " lyrics-lyricsContainer-Karaoke-WordActive" : ""}`,
+                style: {
+                    "--word-duration": `${time}ms`,
+                    transition: !isWordActive ? "all 0s linear" : "",
+                },
+            },
+            word
+        );
+    });
 };
 
 const KaraokeLine = ({ text, isActive, position, startTime }) => {
@@ -94,22 +161,27 @@ const KaraokeLine = ({ text, isActive, position, startTime }) => {
         return text.map(({ word }) => word).join("");
     }
 
-    return text.map(({ word, time }) => {
-        const isWordActive = position >= startTime;
-        startTime += time;
-        return react.createElement(
-            "span",
-            {
-                className: `lyrics-lyricsContainer-Karaoke-Word${isWordActive ? " lyrics-lyricsContainer-Karaoke-WordActive" : ""}`,
-                style: {
-                    "--word-duration": `${time}ms`,
-                    // don't animate unless we have to
-                    transition: !isWordActive ? "all 0s linear" : "",
+    if (typeof position === "number") {
+        let cursor = startTime;
+        return text.map(({ word, time }) => {
+            const isWordActive = position >= cursor;
+            cursor += time;
+            return react.createElement(
+                "span",
+                {
+                    className: `lyrics-lyricsContainer-Karaoke-Word${isWordActive ? " lyrics-lyricsContainer-Karaoke-WordActive" : ""}`,
+                    style: {
+                        "--word-duration": `${time}ms`,
+                        // don't animate unless we have to
+                        transition: !isWordActive ? "all 0s linear" : "",
+                    },
                 },
-            },
-            word
-        );
-    });
+                word
+            );
+        });
+    }
+
+    return react.createElement(KaraokeActiveLine, { text, startTime });
 };
 
 const SearchBar = class SearchBar extends react.Component {
