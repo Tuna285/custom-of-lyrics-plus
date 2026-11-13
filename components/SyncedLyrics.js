@@ -394,10 +394,52 @@ const computeCenteredScrollTop = (containerHeight, elementTop, elementHeight, po
 };
 
 const AUTO_SNAP_DELAY_MS = 2500;
+const SPRING_OMEGA = 7.2;
+const SPRING_SETTLE_EPSILON = 0.25;
+const SPRING_VELOCITY_EPSILON = 5;
+const SPRING_MAX_DURATION_SEC = 1.6;
+
+const getBlurTier = (distance) => Math.min(3, Math.abs(distance || 0));
+
+const prefersReducedMotion = () =>
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+const getAnimationTimestampMs = () =>
+    typeof performance !== "undefined" && typeof performance.now === "function"
+        ? performance.now()
+        : Date.now();
+
+/**
+ * Critically damped harmonic oscillator (zeta = 1, 0% overshoot).
+ * Keeps consecutive line switches C1-continuous by carrying current offset and velocity forward.
+ */
+const evaluateCriticallyDampedSpring = (initialOffset, initialVelocity, elapsedSec, omega = SPRING_OMEGA) => {
+    const t = Math.max(0, Number.isFinite(elapsedSec) ? elapsedSec : 0);
+    const decay = Math.exp(-omega * t);
+    const coeff = initialVelocity + omega * initialOffset;
+    const offset = (initialOffset + coeff * t) * decay;
+    const velocity = (initialVelocity - omega * coeff * t) * decay;
+    const settled =
+        t >= SPRING_MAX_DURATION_SEC ||
+        (Math.abs(offset) <= SPRING_SETTLE_EPSILON && Math.abs(velocity) <= SPRING_VELOCITY_EPSILON);
+    return settled
+        ? { offset: 0, velocity: 0, settled: true }
+        : { offset, velocity, settled: false };
+};
+
+const shouldUseSpringScroll = ({ behavior, delta, viewportHeight, reducedMotion, canAnimate }) => {
+    if (behavior !== "smooth" || reducedMotion || !canAnimate) return false;
+    const absDelta = Math.abs(delta || 0);
+    const maxSmoothJump = Math.max((viewportHeight || 0) * 1.5, 700);
+    return absDelta >= 0.5 && absDelta <= maxSmoothJump;
+};
 
 /**
  * Keeps the active synced lyric aligned inside a scrollable container while allowing
- * free manual wheel/touch/scrollbar scrolling with a delayed smooth snap-back.
+ * free manual wheel/touch/scrollbar scrolling with a delayed smooth snap-back,
+ * unified critically-damped spring scrolling, and IntersectionObserver offscreen culling.
  */
 const useAutoSnapScroller = ({
     containerRef,
@@ -405,6 +447,7 @@ const useAutoSnapScroller = ({
     targetRef,
     activeKey,
     trackKey,
+    lineCount = 0,
     enabled = true,
     snapDelayMs = AUTO_SNAP_DELAY_MS,
     positionPercent = 50,
@@ -413,6 +456,16 @@ const useAutoSnapScroller = ({
     const hasInitialCenteredRef = useRef(false);
     const snapTimerRef = useRef(null);
     const prevTrackKeyRef = useRef(trackKey);
+    const springStateRef = useRef(null);
+
+    const cancelSpringScroll = useCallback(() => {
+        const activeSpring = springStateRef.current;
+        if (!activeSpring) return;
+        if (activeSpring.rafId && typeof cancelAnimationFrame === "function") {
+            cancelAnimationFrame(activeSpring.rafId);
+        }
+        springStateRef.current = null;
+    }, []);
 
     const setUserScrollingClass = useCallback((active) => {
         const container = containerRef.current;
@@ -421,24 +474,93 @@ const useAutoSnapScroller = ({
         }
     }, [containerRef]);
 
+    const applyInstantScrollTop = useCallback((container, top, behavior = "auto") => {
+        if (typeof container.scrollTo === "function") {
+            container.scrollTo({ top, behavior });
+        } else {
+            container.scrollTop = top;
+        }
+    }, []);
+
     const scrollToTarget = useCallback((behavior = "smooth") => {
         if (!enabled) return false;
         const container = containerRef.current;
         const target = targetRef.current;
         if (!container || !target) return false;
-        const nextTop = computeCenteredScrollTop(
+        const rawTop = computeCenteredScrollTop(
             container.clientHeight,
             target.offsetTop,
             target.offsetHeight,
             positionPercent
         );
-        if (typeof container.scrollTo === "function") {
-            container.scrollTo({ top: nextTop, behavior });
-        } else {
-            container.scrollTop = nextTop;
+        const scrollHeight = Number(container.scrollHeight);
+        const maxScrollTop = Number.isFinite(scrollHeight) && scrollHeight > container.clientHeight
+            ? Math.max(0, scrollHeight - container.clientHeight)
+            : Infinity;
+        const nextTop = Math.min(rawTop, maxScrollTop);
+
+        const nowMs = getAnimationTimestampMs();
+        let currentTop = Number.isFinite(container.scrollTop) ? container.scrollTop : 0;
+        let currentVelocity = 0;
+
+        if (springStateRef.current) {
+            const active = springStateRef.current;
+            const elapsedSec = Math.max(0, (nowMs - active.startTimeMs) / 1000);
+            const current = evaluateCriticallyDampedSpring(active.initialOffset, active.initialVelocity, elapsedSec);
+            currentTop = active.targetTop + current.offset;
+            currentVelocity = current.velocity;
+            if (behavior === "smooth" && Math.abs(nextTop - active.targetTop) < 0.5) {
+                return true;
+            }
         }
+
+        const delta = nextTop - currentTop;
+        const canAnimate =
+            typeof requestAnimationFrame === "function" &&
+            Number.isFinite(container.scrollTop);
+
+        if (shouldUseSpringScroll({
+            behavior,
+            delta,
+            viewportHeight: container.clientHeight,
+            reducedMotion: prefersReducedMotion(),
+            canAnimate,
+        })) {
+            cancelSpringScroll();
+            const initialOffset = currentTop - nextTop;
+            const state = {
+                targetTop: nextTop,
+                initialOffset,
+                initialVelocity: currentVelocity,
+                startTimeMs: nowMs,
+                rafId: 0,
+            };
+            springStateRef.current = state;
+
+            const tick = (frameTimeMs) => {
+                if (springStateRef.current !== state) return;
+                const sampleMs = Number.isFinite(frameTimeMs)
+                    ? Math.max(frameTimeMs, state.startTimeMs)
+                    : getAnimationTimestampMs();
+                const elapsedSec = Math.max(0, (sampleMs - state.startTimeMs) / 1000);
+                const next = evaluateCriticallyDampedSpring(state.initialOffset, state.initialVelocity, elapsedSec);
+                if (next.settled) {
+                    container.scrollTop = state.targetTop;
+                    springStateRef.current = null;
+                    return;
+                }
+                container.scrollTop = state.targetTop + next.offset;
+                state.rafId = requestAnimationFrame(tick);
+            };
+
+            state.rafId = requestAnimationFrame(tick);
+            return true;
+        }
+
+        cancelSpringScroll();
+        applyInstantScrollTop(container, nextTop, behavior);
         return true;
-    }, [containerRef, targetRef, enabled, positionPercent]);
+    }, [containerRef, targetRef, enabled, positionPercent, cancelSpringScroll, applyInstantScrollTop]);
 
     const clearSnapTimer = useCallback(() => {
         if (snapTimerRef.current) {
@@ -458,6 +580,7 @@ const useAutoSnapScroller = ({
 
     const pauseForUserScroll = useCallback(() => {
         if (!enabled) return;
+        cancelSpringScroll();
         userScrollingRef.current = true;
         setUserScrollingClass(true);
         clearSnapTimer();
@@ -467,25 +590,33 @@ const useAutoSnapScroller = ({
             setUserScrollingClass(false);
             scrollToTarget("smooth");
         }, snapDelayMs);
-    }, [enabled, snapDelayMs, clearSnapTimer, setUserScrollingClass, scrollToTarget]);
+    }, [enabled, snapDelayMs, cancelSpringScroll, clearSnapTimer, setUserScrollingClass, scrollToTarget]);
 
     useEffect(() => {
-        if (prevTrackKeyRef.current !== trackKey) {
-            prevTrackKeyRef.current = trackKey;
-            hasInitialCenteredRef.current = false;
-        }
-        clearSnapTimer();
-        userScrollingRef.current = false;
-        setUserScrollingClass(false);
         return () => {
+            cancelSpringScroll();
             clearSnapTimer();
             userScrollingRef.current = false;
             setUserScrollingClass(false);
         };
-    }, [trackKey, enabled, clearSnapTimer, setUserScrollingClass]);
+    }, [cancelSpringScroll, clearSnapTimer, setUserScrollingClass]);
 
     react.useLayoutEffect(() => {
-        if (!enabled) return;
+        if (prevTrackKeyRef.current !== trackKey) {
+            prevTrackKeyRef.current = trackKey;
+            hasInitialCenteredRef.current = false;
+            cancelSpringScroll();
+            clearSnapTimer();
+            userScrollingRef.current = false;
+            setUserScrollingClass(false);
+        }
+        if (!enabled) {
+            cancelSpringScroll();
+            clearSnapTimer();
+            userScrollingRef.current = false;
+            setUserScrollingClass(false);
+            return;
+        }
         const container = containerRef.current;
         if (container && container.style) {
             container.style.setProperty("--synced-viewport-height", `${container.clientHeight}px`);
@@ -495,7 +626,7 @@ const useAutoSnapScroller = ({
         if (scrollToTarget(behavior) && container && container.clientHeight > 0) {
             hasInitialCenteredRef.current = true;
         }
-    }, [enabled, activeKey, trackKey, positionPercent, containerRef, scrollToTarget]);
+    }, [enabled, activeKey, trackKey, positionPercent, containerRef, scrollToTarget, cancelSpringScroll, clearSnapTimer, setUserScrollingClass]);
 
     useEffect(() => {
         if (!enabled) return;
@@ -506,6 +637,19 @@ const useAutoSnapScroller = ({
                 container.style.setProperty("--synced-viewport-height", `${container.clientHeight}px`);
             }
             if (!userScrollingRef.current) {
+                const target = targetRef.current;
+                const activeSpring = springStateRef.current;
+                if (activeSpring && target) {
+                    const updatedTop = computeCenteredScrollTop(
+                        container.clientHeight,
+                        target.offsetTop,
+                        target.offsetHeight,
+                        positionPercent
+                    );
+                    if (Math.abs(updatedTop - activeSpring.targetTop) < 2) {
+                        return;
+                    }
+                }
                 scrollToTarget("auto");
             }
         });
@@ -514,7 +658,35 @@ const useAutoSnapScroller = ({
             ro.observe(contentRef.current);
         }
         return () => ro.disconnect();
-    }, [enabled, containerRef, contentRef, scrollToTarget]);
+    }, [enabled, containerRef, contentRef, targetRef, positionPercent, scrollToTarget]);
+
+    useEffect(() => {
+        if (!enabled || typeof IntersectionObserver === "undefined") return;
+        const container = containerRef.current;
+        const content = contentRef?.current;
+        if (!container || !content || typeof content.querySelectorAll !== "function") return;
+        const io = new IntersectionObserver(
+            (entries) => {
+                for (const entry of entries) {
+                    const target = entry.target;
+                    if (target && target.classList) {
+                        target.classList.toggle("lyrics-line-offscreen", !entry.isIntersecting);
+                    }
+                }
+            },
+            { root: container, rootMargin: "320px 0px" }
+        );
+        const lines = content.querySelectorAll(".lyrics-lyricsContainer-LyricsLine");
+        for (let i = 0; i < lines.length; i++) {
+            io.observe(lines[i]);
+        }
+        return () => {
+            io.disconnect();
+            for (let i = 0; i < lines.length; i++) {
+                lines[i].classList?.remove("lyrics-line-offscreen");
+            }
+        };
+    }, [enabled, trackKey, lineCount, containerRef, contentRef]);
 
     const onWheel = useCallback((event) => {
         if (!enabled || event.ctrlKey) return;
@@ -574,8 +746,9 @@ const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, i
         containerRef: lyricContainerEle,
         contentRef: lyricContentEle,
         targetRef: activeLineEle,
-        activeKey: `${activeLineIndex}:${isIdleExiting ? 1 : 0}`,
+        activeKey: activeLineIndex,
         trackKey: trackUri || lyricsId,
+        lineCount: lyricWithEmptyLines.length,
         enabled: true,
         positionPercent,
     });
@@ -656,21 +829,13 @@ const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, i
                             });
                         }
 
-                        let lineInterval = 4000;
-                        if (i < lyricWithEmptyLines.length - 1 && lyricWithEmptyLines[i + 1]?.startTime && startTime) {
-                            lineInterval = lyricWithEmptyLines[i + 1].startTime - startTime;
-                        }
-                        const lineDurationSec = `${Math.min(0.60, Math.max(0.20, (lineInterval * 0.08) / 1000)).toFixed(2)}s`;
-
                         return react.createElement(
                             "div",
                             {
                                 className,
                                 style: {
                                     cursor: "pointer",
-                                    "--animation-index": (animationIndex < 0 ? 0 : animationIndex) + 1,
-                                    "--blur-index": Math.abs(animationIndex),
-                                    "--line-transition-duration": lineDurationSec,
+                                    "--blur-index": getBlurTier(animationIndex),
                                 },
                                 dir: "auto",
                                 ref,
@@ -753,8 +918,9 @@ const SyncedExpandedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copy
         containerRef: pageRef,
         contentRef,
         targetRef: activeLineRef,
-        activeKey: `${activeLineIndex}:${isIdleExiting ? 1 : 0}`,
+        activeKey: activeLineIndex,
         trackKey: trackUri || lyricsId,
+        lineCount: padded.length,
         enabled: isReallySynced,
         positionPercent,
     });
@@ -827,21 +993,13 @@ const SyncedExpandedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copy
                     });
                 }
 
-                let lineInterval = 4000;
-                if (i < padded.length - 1 && padded[i + 1]?.startTime && startTime) {
-                    lineInterval = padded[i + 1].startTime - startTime;
-                }
-                const lineDurationSec = `${Math.min(0.60, Math.max(0.20, (lineInterval * 0.08) / 1000)).toFixed(2)}s`;
-
                 return react.createElement(
                     "div",
                     {
                         className,
                         style: {
                             cursor: isReallySynced && startTime ? "pointer" : "default",
-                            "--animation-index": (animationIndex < 0 ? 0 : animationIndex) + 1,
-                            "--blur-index": Math.abs(animationIndex),
-                            "--line-transition-duration": lineDurationSec,
+                            "--blur-index": getBlurTier(animationIndex),
                         },
                         dir: "auto",
                         ref,

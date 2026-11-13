@@ -412,9 +412,14 @@
   overflow-x: hidden;
   overflow-anchor: none;
   overscroll-behavior: contain;
+  scroll-behavior: auto !important;
   scrollbar-width: none;
   position: relative;
   z-index: var(--z-content);
+}
+
+.lyrics-lyricsContainer-UnsyncedLyricsPage.is-synced {
+  scroll-behavior: auto !important;
 }
 
 .lyrics-lyricsContainer-SyncedLyrics::-webkit-scrollbar {
@@ -450,23 +455,30 @@
 }
 
 .lyrics-lyricsContainer-SyncedLyrics .lyrics-lyricsContainer-LyricsLine {
+  opacity: 0.7;
+  transform: scale(0.975);
   transform-origin: var(--lyrics-align-text, center);
-  transition-timing-function: cubic-bezier(0.25, 1, 0.5, 1);
-  transition-duration: var(--line-transition-duration, 0.38s);
-  transition-property: transform, color, opacity, text-shadow, filter, background-color;
-  backface-visibility: hidden;
-  -webkit-font-smoothing: subpixel-antialiased;
+  transition-property: transform, color, opacity, background-color;
+  transition-duration: 0.55s, 0.48s, 0.48s, 0.2s;
+  transition-timing-function:
+    cubic-bezier(0.22, 1, 0.36, 1),
+    cubic-bezier(0.37, 0, 0.63, 1),
+    cubic-bezier(0.37, 0, 0.63, 1),
+    ease;
 }
 
 .lyrics-lyricsContainer-LyricsContainer.blur-enabled
   .lyrics-lyricsContainer-SyncedLyrics
   .lyrics-lyricsContainer-LyricsLine {
-  filter: blur(calc(var(--blur-index) * 1.5px));
+  filter: blur(calc(min(var(--blur-index, 0), 3) * 0.03em));
 }
 
 .lyrics-lyricsContainer-LyricsContainer.blur-enabled
   .lyrics-lyricsContainer-SyncedLyrics.user-scrolling
-  .lyrics-lyricsContainer-LyricsLine {
+  .lyrics-lyricsContainer-LyricsLine,
+.lyrics-lyricsContainer-LyricsContainer.blur-enabled
+  .lyrics-lyricsContainer-SyncedLyrics
+  .lyrics-lyricsContainer-LyricsLine:hover {
   filter: none;
 }
 
@@ -478,14 +490,34 @@
 
 .lyrics-lyricsContainer-UnsyncedLyricsPage .lyrics-lyricsContainer-LyricsLine {
   color: var(--lyrics-color-inactive);
+  transition: color 0.25s cubic-bezier(0.25, 1, 0.5, 1), background-color 0.2s ease;
+}
+
+.lyrics-lyricsContainer-UnsyncedLyricsPage.is-synced
+  .lyrics-lyricsContainer-LyricsLine {
+  opacity: 0.74;
+  transform-origin: var(--lyrics-align-text, center);
+  transform: scale(0.98);
   transition:
-    color 0.25s cubic-bezier(0.25, 1, 0.5, 1),
+    color 0.48s cubic-bezier(0.37, 0, 0.63, 1),
+    opacity 0.48s cubic-bezier(0.37, 0, 0.63, 1),
+    transform 0.55s cubic-bezier(0.22, 1, 0.36, 1),
     background-color 0.2s ease;
 }
 
 .lyrics-lyricsContainer-UnsyncedLyricsPage
   .lyrics-lyricsContainer-LyricsLine-active {
   color: var(--lyrics-color-active);
+}
+
+.lyrics-lyricsContainer-UnsyncedLyricsPage.is-synced
+  .lyrics-lyricsContainer-LyricsLine-active {
+  opacity: 1;
+  transform: scale(1.015);
+  will-change: transform, opacity;
+  text-shadow:
+    0 0 14px rgba(255, 255, 255, 0.26),
+    0 2px 8px rgba(0, 0, 0, 0.35);
 }
 
 .lyrics-lyricsContainer-UnsyncedLyricsPage
@@ -501,6 +533,7 @@
 .lyrics-lyricsContainer-UnsyncedLyricsPage.is-synced
   .lyrics-lyricsContainer-LyricsLine:hover {
   color: var(--lyrics-color-active);
+  opacity: 0.96;
   background-color: rgba(var(--spice-rgb-text, 255, 255, 255), 0.08);
 }
 
@@ -508,7 +541,7 @@
   .lyrics-lyricsContainer-LyricsLine.lyrics-lyricsContainer-LyricsLine-active {
   color: var(--lyrics-color-active);
   opacity: 1;
-  transform: scale(1.03);
+  transform: scale(1.015);
   will-change: transform, opacity;
   filter: none !important;
   /* Ambient glow effect for active line */
@@ -519,20 +552,44 @@
 }
 
 .lyrics-lyricsContainer-SyncedLyrics.user-scrolling
-  .lyrics-lyricsContainer-LyricsLine {
+  .lyrics-lyricsContainer-LyricsLine:not(.lyrics-lyricsContainer-LyricsLine-active) {
+  opacity: 0.9;
+  transform: scale(1);
+  transition-duration: 0.2s;
+}
+
+.lyrics-lyricsContainer-UnsyncedLyricsPage.is-synced.user-scrolling
+  .lyrics-lyricsContainer-LyricsLine:not(.lyrics-lyricsContainer-LyricsLine-active) {
+  opacity: 0.92;
+  transform: scale(1);
   transition-duration: 0.2s;
 }
 
 .lyrics-lyricsContainer-SyncedLyrics
   .lyrics-lyricsContainer-LyricsLine.lyrics-lyricsContainer-LyricsLine-paddingLine {
   opacity: 0;
+  transform: scale(0.94);
   pointer-events: none;
+  transition-duration: 0.48s, 0.42s, 0.46s, 0.2s;
+  transition-timing-function:
+    cubic-bezier(0.37, 0, 0.63, 1),
+    cubic-bezier(0.37, 0, 0.63, 1),
+    cubic-bezier(0.37, 0, 0.63, 1),
+    ease;
 }
 
 .lyrics-lyricsContainer-SyncedLyrics.user-scrolling
   .lyrics-lyricsContainer-LyricsLine.lyrics-lyricsContainer-LyricsLine-paddingLine {
-  opacity: 1;
+  opacity: 0.9;
   pointer-events: auto;
+}
+
+.lyrics-lyricsContainer-LyricsLine.lyrics-line-offscreen:not(.lyrics-lyricsContainer-LyricsLine-active) {
+  filter: none !important;
+  text-shadow: none !important;
+  transition: none !important;
+  animation: none !important;
+  pointer-events: none;
 }
 
 /* Video Background - Disable all mouse/hover interactions to eliminate YouTube overlays & icons */
