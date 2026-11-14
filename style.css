@@ -838,9 +838,8 @@ div.lyrics-tabBar-headerItemLink {
 }
 
 .lyrics-lyricsContainer-Karaoke-LineFallback {
-  display: inline-block;
+  display: inline;
   color: var(--lyrics-color-active);
-  opacity: var(--karaoke-line-alpha, 1);
 }
 
 .lyrics-lyricsContainer-Karaoke-Word {
@@ -850,32 +849,37 @@ div.lyrics-tabBar-headerItemLink {
   --word-lift: 0em;
   --word-glow-alpha: 0;
   --karaoke-line-alpha: 1;
-  --karaoke-unsung-alpha: 0.42;
+  --karaoke-unsung-alpha: 0.54;
   display: inline-block;
   vertical-align: baseline;
   white-space: pre-wrap;
   color: var(--lyrics-color-active);
   -webkit-text-fill-color: currentColor;
   opacity: var(--karaoke-line-alpha, 1);
-  padding: 0.24em 0;
-  margin: -0.24em 0;
+  padding: 0.26em 0;
+  margin: -0.26em 0;
   -webkit-mask-image: linear-gradient(
     90deg,
     #000 0%,
     #000 var(--word-mask-start, 0%),
-    rgba(0, 0, 0, var(--karaoke-unsung-alpha, 0.42)) var(--word-mask-end, 0%),
-    rgba(0, 0, 0, var(--karaoke-unsung-alpha, 0.42)) 100%
+    rgba(0, 0, 0, var(--karaoke-unsung-alpha, 0.54)) var(--word-mask-end, 0%),
+    rgba(0, 0, 0, var(--karaoke-unsung-alpha, 0.54)) 100%
   );
   mask-image: linear-gradient(
     90deg,
     #000 0%,
     #000 var(--word-mask-start, 0%),
-    rgba(0, 0, 0, var(--karaoke-unsung-alpha, 0.42)) var(--word-mask-end, 0%),
-    rgba(0, 0, 0, var(--karaoke-unsung-alpha, 0.42)) 100%
+    rgba(0, 0, 0, var(--karaoke-unsung-alpha, 0.54)) var(--word-mask-end, 0%),
+    rgba(0, 0, 0, var(--karaoke-unsung-alpha, 0.54)) 100%
   );
   transform: translate3d(0, var(--word-lift, 0em), 0);
   text-shadow: none;
   will-change: transform;
+}
+
+.lyrics-lyricsContainer-Karaoke-Word.is-estimated,
+.lyrics-lyricsContainer-Karaoke-Word.is-fallback-token {
+  --karaoke-unsung-alpha: 0.58;
 }
 
 .lyrics-lyricsContainer-Karaoke-Word ruby,
@@ -893,8 +897,13 @@ div.lyrics-tabBar-headerItemLink {
 
 .lyrics-lyricsContainer-LyricsContainer.video-bg-active .lyrics-lyricsContainer-Karaoke-Word,
 .lyrics-lyricsContainer-LyricsContainer.video-bg-active .lyrics-lyricsContainer-Karaoke-LineFallback {
-  --karaoke-unsung-alpha: 0.48;
+  --karaoke-unsung-alpha: 0.56;
   text-shadow: 0 2px 6px rgba(0, 0, 0, 0.65);
+}
+
+.lyrics-lyricsContainer-LyricsContainer.video-bg-active .lyrics-lyricsContainer-Karaoke-Word.is-estimated,
+.lyrics-lyricsContainer-LyricsContainer.video-bg-active .lyrics-lyricsContainer-Karaoke-Word.is-fallback-token {
+  --karaoke-unsung-alpha: 0.60;
 }
 
 .lyrics-lyricsContainer-LyricsContainer.video-bg-active .lyrics-lyricsContainer-Karaoke-Word.is-current {

@@ -318,6 +318,7 @@ const splitMultiWordTokens = (tokens) => {
                 wordStart: cursor,
                 wordEnd: clampedEnd,
                 duration: Math.max(0, clampedEnd - cursor),
+                isEstimated: true,
             });
             cursor = clampedEnd;
         }
@@ -364,6 +365,7 @@ const subdivideSimultaneousTokens = (tokens) => {
                     out[k].wordStart = cursor;
                     out[k].wordEnd = clampedEnd;
                     out[k].duration = Math.max(0, clampedEnd - cursor);
+                    out[k].isEstimated = true;
                     cursor = clampedEnd;
                 }
             }
@@ -533,12 +535,14 @@ const alignSegmentsToTimedTokens = (tokens, segments, useCoreOnly) => {
         const wordText = groupUnits.map((u) => u.baseText).join("");
         const wordStart = tokens[groupTokStart].wordStart;
         const wordEnd = tokens[groupTokEnd].wordEnd;
+        const allEstimated = tokens.slice(groupTokStart, groupTokEnd + 1).every((t) => t.isEstimated);
         out.push({
             word: wordText,
             ...(groupHasRuby ? { html: groupUnits.map((u) => (u.isRuby ? u.html : escapeHtmlPlain(u.baseText))).join(""), isHtml: true } : { isHtml: false }),
             wordStart,
             wordEnd,
             duration: Math.max(0, wordEnd - wordStart),
+            ...(allEstimated ? { isEstimated: true } : {}),
         });
 
         tWeight = tEnd;
@@ -642,10 +646,10 @@ const resolveKaraokeDisplayTokens = (tokens, textProp, lineStartTime = 0, lineEn
 
 const KARAOKE_LINE_RELEASE_MS = 340;
 const KARAOKE_PEAK_LIFT_EM = -0.072;
-const KARAOKE_RISE_MIN_MS = 65;
-const KARAOKE_RISE_MAX_MS = 140;
-const KARAOKE_SETTLE_TAIL_MS = 220;
-const KARAOKE_BOUNCE_MAX_MS = 920;
+const KARAOKE_RISE_MIN_MS = 95;
+const KARAOKE_RISE_MAX_MS = 185;
+const KARAOKE_FALL_MIN_MS = 320;
+const KARAOKE_FALL_MAX_MS = 460;
 
 const countVisibleGlyphs = (str) => Array.from(String(str || "").replace(/\s+/g, "")).length || 1;
 
@@ -706,7 +710,16 @@ const computeLineRelease = (pos, tokens, nextLineStartTime) => {
     };
 };
 
-const computeWordState = (pos, wordStart, wordEnd, glyphCount = 1, lineRelease = 0, groupStart = wordStart, groupEnd = wordEnd) => {
+const computeWordState = (
+    pos,
+    wordStart,
+    wordEnd,
+    glyphCount = 1,
+    _lineRelease = 0,
+    groupStart = wordStart,
+    groupEnd = wordEnd,
+    liftScale = 1
+) => {
     const dur = wordEnd - wordStart;
     let progress;
     if (pos < wordStart) {
@@ -717,7 +730,8 @@ const computeWordState = (pos, wordStart, wordEnd, glyphCount = 1, lineRelease =
         progress = (pos - wordStart) / dur;
     }
 
-    const fadePct = Math.min(40, Math.max(20, Math.round(52 / Math.max(1, glyphCount))));
+    // Keep transition feather around ~1-1.5 glyphs so long phrases stay crisp and legible
+    const fadePct = Math.min(34, Math.max(6, Math.round(92 / Math.max(2, glyphCount))));
     const maskEnd = progress * (100 + fadePct);
     const maskStart = maskEnd - fadePct;
 
@@ -731,20 +745,30 @@ const computeWordState = (pos, wordStart, wordEnd, glyphCount = 1, lineRelease =
 
     let rawLift = 0;
     if (gElapsed >= 0) {
-        const riseMs = Math.min(KARAOKE_RISE_MAX_MS, Math.max(KARAOKE_RISE_MIN_MS, gDur * 0.38));
-        const settleEndMs = Math.max(riseMs + KARAOKE_SETTLE_TAIL_MS, Math.min(gDur + 180, KARAOKE_BOUNCE_MAX_MS));
+        const riseMs = gDur <= 220
+            ? Math.max(80, gDur * 0.45)
+            : Math.min(KARAOKE_RISE_MAX_MS, Math.max(KARAOKE_RISE_MIN_MS, gDur * 0.28));
+        const fallLeadMs = Math.min(70, Math.round(gDur * 0.08));
+        const fallStartMs = Math.max(riseMs, gDur - fallLeadMs);
+        const fallMs = Math.min(KARAOKE_FALL_MAX_MS, Math.max(KARAOKE_FALL_MIN_MS, Math.round(300 + gDur * 0.12)));
+
         if (gElapsed < riseMs) {
             const u = gElapsed / riseMs;
-            const attack = 1 - Math.pow(1 - u, 3);
-            rawLift = KARAOKE_PEAK_LIFT_EM * attack;
-        } else if (gElapsed < settleEndMs) {
-            const v = (gElapsed - riseMs) / (settleEndMs - riseMs);
-            rawLift = KARAOKE_PEAK_LIFT_EM * 0.5 * (1 + Math.cos(Math.PI * v));
+            rawLift = KARAOKE_PEAK_LIFT_EM * Math.sin(u * Math.PI * 0.5);
+        } else if (gElapsed < fallStartMs) {
+            const v = (gElapsed - riseMs) / (fallStartMs - riseMs);
+            const sustain = 1 - 0.06 * 0.5 * (1 - Math.cos(Math.PI * v));
+            rawLift = KARAOKE_PEAK_LIFT_EM * sustain;
+        } else if (gElapsed < fallStartMs + fallMs) {
+            const s = (gElapsed - fallStartMs) / fallMs;
+            const startFraction = fallStartMs > riseMs ? 0.94 : 1.0;
+            const w = s * s * (3 - 2 * s);
+            const bounce = Math.pow(1 - w, 1.35) * Math.cos(1.35 * Math.PI * Math.pow(s, 1.05));
+            rawLift = KARAOKE_PEAK_LIFT_EM * startFraction * bounce;
         }
     }
 
-    const releaseFactor = 1 - Math.min(1, Math.max(0, lineRelease));
-    const liftNum = rawLift * releaseFactor;
+    const liftNum = rawLift * liftScale;
 
     return {
         progressPct: `${(progress * 100).toFixed(2)}%`,
@@ -759,12 +783,23 @@ const computeWordState = (pos, wordStart, wordEnd, glyphCount = 1, lineRelease =
     };
 };
 
+const getTokenLiftScale = (token, glyphCount) => {
+    if (token.isFallbackWord) return 0.64;
+    let scale = token.isEstimated ? 0.78 : 1;
+    if (glyphCount > 7) {
+        const lenAtten = Math.max(0.72, 1 - (glyphCount - 7) * 0.03);
+        scale = Math.min(scale, lenAtten);
+    }
+    return scale;
+};
+
 const getKaraokeTokenAppearance = (token, pos, lineRelease = 0) => {
     const hasVisibleChar = /\S/.test(token.word || "");
     const glyphCount = hasVisibleChar ? countVisibleGlyphs(token.word) : 1;
     const groupStart = Number.isFinite(token.groupStart) ? token.groupStart : token.wordStart;
     const groupEnd = Number.isFinite(token.groupEnd) ? token.groupEnd : token.wordEnd;
-    const state = computeWordState(pos, token.wordStart, token.wordEnd, glyphCount, lineRelease, groupStart, groupEnd);
+    const liftScale = getTokenLiftScale(token, glyphCount);
+    const state = computeWordState(pos, token.wordStart, token.wordEnd, glyphCount, lineRelease, groupStart, groupEnd, liftScale);
     const isActiveCurrent = hasVisibleChar && state.isCurrent;
     const isActiveSung = hasVisibleChar && state.isSung;
     const className = [
@@ -773,6 +808,8 @@ const getKaraokeTokenAppearance = (token, pos, lineRelease = 0) => {
         isActiveCurrent ? "is-current" : "",
         isActiveSung ? "is-sung" : "",
         token.isHtml ? "lyrics-karaoke-has-ruby" : "",
+        token.isEstimated ? "is-estimated" : "",
+        token.isFallbackWord ? "is-fallback-token" : "",
     ]
         .filter(Boolean)
         .join(" ");
@@ -786,24 +823,79 @@ const getKaraokeTokenAppearance = (token, pos, lineRelease = 0) => {
     };
 };
 
-const renderKaraokeTokens = ({ tokens, pos, nextLineStartTime, keyPrefix = "", wordRefs = null }) => {
-    const { lineRelease, lineAlpha } = computeLineRelease(pos, tokens, nextLineStartTime);
-    if (tokens.length === 1 && tokens[0]?.isLineFallback) {
-        const fallbackToken = tokens[0];
-        return react.createElement(
-            "span",
-            {
-                key: `${keyPrefix}fallback`,
-                ...(wordRefs ? { ref: (el) => { wordRefs.current[0] = el; } } : {}),
-                className: "lyrics-lyricsContainer-Karaoke-LineFallback",
-                style: { "--karaoke-line-alpha": lineAlpha },
-                ...(fallbackToken.isHtml ? { dangerouslySetInnerHTML: { __html: fallbackToken.html } } : {}),
-            },
-            fallbackToken.isHtml ? null : fallbackToken.word
-        );
+const splitFallbackPlainPieces = (text) => {
+    if (!text) return [];
+    const wordMatches = text.match(/^\s*\S+\s*|\S+\s*|\s+$/g);
+    if (!wordMatches) return [{ word: text, isHtml: false }];
+    if (wordMatches.length === 1 && !/\s/.test(wordMatches[0])) {
+        const chars = Array.from(wordMatches[0]);
+        if (chars.length <= 6) return [{ word: wordMatches[0], isHtml: false }];
+        const chunks = [];
+        for (let i = 0; i < chars.length; i += 2) {
+            const slice = chars.slice(i, i + 2).join("");
+            if (chunks.length > 0 && slice.length === 1 && KARAOKE_CLOSING_PUNCT_RE.test(slice)) {
+                chunks[chunks.length - 1].word += slice;
+            } else {
+                chunks.push({ word: slice, isHtml: false });
+            }
+        }
+        return chunks;
+    }
+    return wordMatches.map((piece) => ({ word: piece, isHtml: false }));
+};
+
+const expandFallbackDisplayTokens = (fallbackToken) => {
+    const start = Number.isFinite(Number(fallbackToken?.wordStart)) ? Number(fallbackToken.wordStart) : 0;
+    const end = Number.isFinite(Number(fallbackToken?.wordEnd)) ? Math.max(start, Number(fallbackToken.wordEnd)) : start + 400;
+    const pieces = [];
+
+    if (fallbackToken?.isHtml && typeof fallbackToken.html === "string" && /<ruby\b/i.test(fallbackToken.html)) {
+        const segments = parseRubyDisplaySegments(fallbackToken.html);
+        for (let i = 0; i < segments.length; i++) {
+            const seg = segments[i];
+            if (seg.isRuby) {
+                pieces.push({ word: seg.baseText, html: seg.html, isHtml: true });
+            } else {
+                pieces.push(...splitFallbackPlainPieces(seg.baseText));
+            }
+        }
+    } else {
+        pieces.push(...splitFallbackPlainPieces(fallbackToken?.word || ""));
     }
 
-    return tokens.map((token, index) => {
+    if (pieces.length === 0) {
+        return [{ ...fallbackToken, isFallbackWord: true, isEstimated: true }];
+    }
+
+    const totalDur = Math.max(0, end - start);
+    const weights = pieces.map((p) => (/\S/.test(p.word) ? countVisibleGlyphs(p.word) : 0));
+    const totalWeight = weights.reduce((sum, w) => sum + w, 0) || pieces.length;
+    let acc = 0;
+    let cursor = start;
+
+    return pieces.map((piece, idx) => {
+        const w = weights[idx];
+        acc += w;
+        const isLast = idx === pieces.length - 1;
+        const segEnd = w === 0 && !isLast ? cursor : (isLast ? end : Math.round(start + (totalDur * acc) / totalWeight));
+        const clampedEnd = Math.max(cursor, Math.min(end, segEnd));
+        const outToken = {
+            ...piece,
+            wordStart: cursor,
+            wordEnd: clampedEnd,
+            groupStart: cursor,
+            groupEnd: clampedEnd,
+            duration: Math.max(0, clampedEnd - cursor),
+            isEstimated: true,
+            isFallbackWord: true,
+        };
+        cursor = clampedEnd;
+        return outToken;
+    });
+};
+
+const renderKaraokeWordList = (tokens, pos, lineRelease, lineAlpha, keyPrefix = "", wordRefs = null) =>
+    tokens.map((token, index) => {
         const { state, className } = getKaraokeTokenAppearance(token, pos, lineRelease);
         return react.createElement(
             "span",
@@ -826,22 +918,42 @@ const renderKaraokeTokens = ({ tokens, pos, nextLineStartTime, keyPrefix = "", w
             token.isHtml ? null : token.word
         );
     });
+
+const renderKaraokeTokens = ({ tokens, pos, nextLineStartTime, keyPrefix = "", wordRefs = null, fallbackTokens = null }) => {
+    const { lineRelease, lineAlpha } = computeLineRelease(pos, tokens, nextLineStartTime);
+    if (tokens.length === 1 && tokens[0]?.isLineFallback) {
+        const expanded = fallbackTokens || expandFallbackDisplayTokens(tokens[0]);
+        return react.createElement(
+            "span",
+            {
+                key: `${keyPrefix}fallback`,
+                className: "lyrics-lyricsContainer-Karaoke-LineFallback",
+                style: { "--karaoke-line-alpha": lineAlpha },
+            },
+            renderKaraokeWordList(expanded, pos, lineRelease, lineAlpha, `${keyPrefix}fb-`, wordRefs)
+        );
+    }
+
+    return renderKaraokeWordList(tokens, pos, lineRelease, lineAlpha, keyPrefix, wordRefs);
 };
 
 const KaraokeActiveLine = ({ tokens, lineKey, nextLineStartTime }) => {
     const wordRefs = useRef([]);
     const lastPosRef = useRef(null);
     const isLineFallback = tokens.length === 1 && Boolean(tokens[0]?.isLineFallback);
+    const effectiveTokens = useMemo(
+        () => (isLineFallback ? expandFallbackDisplayTokens(tokens[0]) : tokens),
+        [isLineFallback, tokens]
+    );
 
     const syncWords = useCallback((pos) => {
         const { lineRelease, lineAlpha } = computeLineRelease(pos, tokens, nextLineStartTime);
-        wordRefs.current.length = tokens.length;
-        for (let i = 0; i < tokens.length; i++) {
+        wordRefs.current.length = effectiveTokens.length;
+        for (let i = 0; i < effectiveTokens.length; i++) {
             const el = wordRefs.current[i];
-            const token = tokens[i];
+            const token = effectiveTokens[i];
             if (!el || !token) continue;
             el.style.setProperty("--karaoke-line-alpha", lineAlpha);
-            if (isLineFallback) continue;
             const { state, isActiveCurrent, isActiveSung } = getKaraokeTokenAppearance(token, pos, lineRelease);
             el.style.setProperty("--word-progress", state.progressPct);
             el.style.setProperty("--word-mask-start", state.maskStartPct);
@@ -853,7 +965,7 @@ const KaraokeActiveLine = ({ tokens, lineKey, nextLineStartTime }) => {
             el.classList.toggle("is-current", isActiveCurrent);
             el.classList.toggle("is-sung", isActiveSung);
         }
-    }, [tokens, nextLineStartTime, isLineFallback]);
+    }, [tokens, effectiveTokens, nextLineStartTime]);
 
     react.useLayoutEffect(() => {
         const pos = getSyncedPlaybackPosition();
@@ -875,6 +987,7 @@ const KaraokeActiveLine = ({ tokens, lineKey, nextLineStartTime }) => {
         nextLineStartTime,
         keyPrefix: `${lineKey || 0}-`,
         wordRefs,
+        fallbackTokens: isLineFallback ? effectiveTokens : null,
     });
 };
 
