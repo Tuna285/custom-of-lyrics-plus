@@ -251,15 +251,53 @@ const getIdlingTiming = (startTime, nextLineStartTime, pos) => {
     };
 };
 
+const KARAOKE_LINE_END_HOLD_MS = 100;
+const KARAOKE_LONG_GAP_THRESHOLD_MS = 2800;
+const KARAOKE_LONG_GAP_LEAD_MS = 650;
+
+const getKaraokeLineEndTime = (line) => {
+    const words = Array.isArray(line?.words) && line.words.length > 0 ? line.words : null;
+    if (!words) return null;
+    for (let i = words.length - 1; i >= 0; i--) {
+        if (Number.isFinite(words[i]?.endTime)) {
+            return words[i].endTime;
+        }
+    }
+    return Number.isFinite(line?.endTime) ? line.endTime : null;
+};
+
 const evaluateSyncState = (lines, pos, minActiveIndex = 0) => {
-    const activeLineIndex = findActiveLineIndex(lines, pos, minActiveIndex);
-    const activeLine = lines[activeLineIndex];
+    let activeLineIndex = findActiveLineIndex(lines, pos, minActiveIndex);
+    let activeLine = lines[activeLineIndex];
+
+    // Advance early after a karaoke line's final word finishes to eliminate dead pause before scrolling
+    const lineEnd = getKaraokeLineEndTime(activeLine);
+    const nextLine = lines[activeLineIndex + 1];
+    if (
+        Number.isFinite(lineEnd) &&
+        pos >= lineEnd &&
+        nextLine &&
+        !isEmptySpacerLine(nextLine) &&
+        !isRenderableNoteLine(nextLine) &&
+        Number.isFinite(nextLine.startTime) &&
+        nextLine.startTime > lineEnd
+    ) {
+        const gap = nextLine.startTime - lineEnd;
+        const switchAt = gap <= KARAOKE_LONG_GAP_THRESHOLD_MS
+            ? lineEnd + KARAOKE_LINE_END_HOLD_MS
+            : Math.max(lineEnd + KARAOKE_LINE_END_HOLD_MS, nextLine.startTime - KARAOKE_LONG_GAP_LEAD_MS);
+        if (pos >= switchAt) {
+            activeLineIndex += 1;
+            activeLine = nextLine;
+        }
+    }
+
     let idleStage = 0;
     let isIdleExiting = false;
 
     if (isRenderableNoteLine(activeLine)) {
-        const nextLine = lines[activeLineIndex + 1];
-        const idle = getIdlingTiming(activeLine.startTime, nextLine?.startTime, pos);
+        const afterLine = lines[activeLineIndex + 1];
+        const idle = getIdlingTiming(activeLine.startTime, afterLine?.startTime, pos);
         if (idle) {
             idleStage = idle.stage;
             isIdleExiting = idle.isExiting;
@@ -560,7 +598,8 @@ const useAutoSnapScroller = ({
             delta,
             velocity: currentVelocity,
             viewportHeight: container.clientHeight,
-            reducedMotion: prefersReducedMotion(),
+            // Windows MinAnimate = 0 forces prefers-reduced-motion: reduce in Chromium; keep spring auto-scroll enabled
+            reducedMotion: false,
             canAnimate,
         })) {
             cancelSpringScroll();
@@ -846,12 +885,18 @@ const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, i
                                 "aria-hidden": "true",
                             });
                         }
+                        const lineWords = Array.isArray(words) && words.length > 0 ? words : (Array.isArray(text) ? text : null);
+                        const renderKaraoke = Boolean(isKara && lineWords);
+
                         let className = "lyrics-lyricsContainer-LyricsLine";
                         let ref;
 
                         if (isActive) {
                             className += " lyrics-lyricsContainer-LyricsLine-active";
                             ref = activeLineEle;
+                        }
+                        if (renderKaraoke) {
+                            className += " lyrics-lyricsContainer-LyricsLine-karaoke";
                         }
 
                         const animationIndex = i - activeLineIndex;
@@ -900,8 +945,6 @@ const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, i
                                 onContextMenu: createLineContextHandler(setContextMenuState, lyrics, rawIndex, subText),
                             },
                             (() => {
-                                const lineWords = Array.isArray(words) && words.length > 0 ? words : (Array.isArray(text) ? text : null);
-                                const renderKaraoke = Boolean(isKara && lineWords);
                                 return react.createElement(
                                     "p",
                                     {
@@ -1036,9 +1079,15 @@ const SyncedExpandedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copy
 
                 const animationIndex = i - activeLineIndex;
 
+                const lineWords = Array.isArray(words) && words.length > 0 ? words : (Array.isArray(text) ? text : null);
+                const renderKaraoke = Boolean(isKara && lineWords);
+
                 let className = "lyrics-lyricsContainer-LyricsLine";
                 if (isActive) {
                     className += " lyrics-lyricsContainer-LyricsLine-active";
+                }
+                if (renderKaraoke) {
+                    className += " lyrics-lyricsContainer-LyricsLine-karaoke";
                 }
 
                 // Check if this is a note line - only render IdlingIndicator if ALL texts are notes
@@ -1080,8 +1129,6 @@ const SyncedExpandedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copy
                         onContextMenu: createLineContextHandler(setContextMenuState, lyrics, rawIndex, subText),
                     },
                     (() => {
-                        const lineWords = Array.isArray(words) && words.length > 0 ? words : (Array.isArray(text) ? text : null);
-                        const renderKaraoke = Boolean(isKara && lineWords);
                         return react.createElement(
                             "p",
                             {

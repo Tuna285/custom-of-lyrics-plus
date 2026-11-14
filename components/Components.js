@@ -440,23 +440,9 @@ const resolveKaraokeDisplayTokens = (tokens, textProp, lineStartTime = 0, lineEn
     return out;
 };
 
-const KARAOKE_LIFT_OMEGA = 5.2;
-const KARAOKE_LIFT_DAMPING = 0.92;
-const KARAOKE_SETTLE_TAIL_MS = 240;
+const KARAOKE_SETTLE_TAIL_MS = 220;
 
 const countVisibleGlyphs = (str) => Array.from(String(str || "").replace(/\s+/g, "")).length || 1;
-
-const evaluateWordSpringLift = (elapsedMs) => {
-    if (elapsedMs <= 0) return 0;
-    const w = KARAOKE_LIFT_OMEGA;
-    const z = KARAOKE_LIFT_DAMPING;
-    const t = elapsedMs / 1000;
-    const decay = Math.exp(-z * w * t);
-    if (decay < 1e-4) return 1;
-    const wd = w * Math.sqrt(1 - z * z);
-    const val = 1 - decay * (Math.cos(wd * t) + ((z * w) / wd) * Math.sin(wd * t));
-    return Math.min(1.04, Math.max(0, val));
-};
 
 const computeWordState = (pos, wordStart, wordEnd, glyphCount = 1) => {
     const dur = wordEnd - wordStart;
@@ -469,32 +455,34 @@ const computeWordState = (pos, wordStart, wordEnd, glyphCount = 1) => {
         progress = (pos - wordStart) / dur;
     }
 
-    const fadePct = Math.min(48, Math.max(24, Math.round(54 / Math.max(1, glyphCount))));
+    const fadePct = Math.min(28, Math.max(12, Math.round(36 / Math.max(1, glyphCount))));
     const maskEnd = progress * (100 + fadePct);
     const maskStart = maskEnd - fadePct;
 
     const elapsed = pos - wordStart;
-    const liftProgress = evaluateWordSpringLift(elapsed);
     const isStarted = pos >= wordStart;
     const isCurrent = pos >= wordStart && pos < wordEnd;
     const isSung = pos >= wordEnd;
 
     let vocalEnv = 0;
     if (isCurrent) {
-        vocalEnv = Math.sin(Math.min(1, progress / 0.25) * (Math.PI / 2));
+        const riseWindow = Math.min(115, Math.max(35, dur * 0.38));
+        vocalEnv = Math.sin(Math.min(1, elapsed / riseWindow) * (Math.PI / 2));
     } else if (isSung && pos < wordEnd + KARAOKE_SETTLE_TAIL_MS) {
-        vocalEnv = 0.5 * (1 + Math.cos(Math.PI * Math.min(1, (pos - wordEnd) / KARAOKE_SETTLE_TAIL_MS)));
+        const tOut = Math.min(1, (pos - wordEnd) / KARAOKE_SETTLE_TAIL_MS);
+        vocalEnv = 0.5 * (1 + Math.cos(Math.PI * tOut));
     }
 
-    const holdBoost = Math.min(1.45, 1 + Math.max(0, dur - 350) / 1400);
-    const scaleNum = 1 + 0.028 * holdBoost * vocalEnv;
-    const glowAlphaNum = isStarted ? (isSung ? 0.08 + 0.34 * vocalEnv : 0.14 + 0.32 * holdBoost * vocalEnv) : 0;
+    const holdBoost = Math.min(1.25, 1 + Math.max(0, dur - 350) / 1400);
+    const liftNum = -0.115 * holdBoost * vocalEnv;
+    const scaleNum = 1 + 0.068 * holdBoost * vocalEnv;
+    const glowAlphaNum = isStarted ? 0.06 + 0.46 * holdBoost * vocalEnv : 0;
 
     return {
         progressPct: `${(progress * 100).toFixed(2)}%`,
         maskStartPct: `${Math.max(0, maskStart).toFixed(2)}%`,
         maskEndPct: `${Math.min(100, Math.max(0, maskEnd)).toFixed(2)}%`,
-        liftEm: `${(-0.058 * liftProgress).toFixed(4)}em`,
+        liftEm: `${(Math.abs(liftNum) < 1e-6 ? 0 : liftNum).toFixed(4)}em`,
         scale: scaleNum.toFixed(4),
         glowAlpha: glowAlphaNum.toFixed(3),
         isStarted,
