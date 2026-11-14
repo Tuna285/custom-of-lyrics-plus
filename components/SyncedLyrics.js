@@ -335,11 +335,12 @@ const resolveNextIdleSeekEpoch = (prevState, nextState, isNoteLine, posJumpMs = 
 const useDiscreteSyncedState = (lines, minActiveIndex = 0, enabled = true) => {
     const [syncState, setSyncState] = useState(() => {
         if (!enabled) {
-            return { activeLineIndex: 0, idleStage: 0, isIdleExiting: false, idleSeekEpoch: 0 };
+            return { activeLineIndex: 0, idleStage: 0, isIdleExiting: false, idleSeekEpoch: 0, seekEpoch: 0 };
         }
         return {
             ...evaluateSyncState(lines, getSyncedPlaybackPosition(), minActiveIndex),
             idleSeekEpoch: 0,
+            seekEpoch: 0,
         };
     });
     const stateRef = useRef(syncState);
@@ -348,9 +349,10 @@ const useDiscreteSyncedState = (lines, minActiveIndex = 0, enabled = true) => {
 
     const syncFromPosition = useCallback((force = false) => {
         if (!enabled) {
+            lastPosRef.current = null;
             const prev = stateRef.current;
-            if (prev.activeLineIndex !== 0 || prev.idleStage !== 0 || prev.isIdleExiting || prev.idleSeekEpoch !== 0) {
-                const reset = { activeLineIndex: 0, idleStage: 0, isIdleExiting: false, idleSeekEpoch: 0 };
+            if (prev.activeLineIndex !== 0 || prev.idleStage !== 0 || prev.isIdleExiting || prev.idleSeekEpoch !== 0 || prev.seekEpoch !== 0) {
+                const reset = { activeLineIndex: 0, idleStage: 0, isIdleExiting: false, idleSeekEpoch: 0, seekEpoch: 0 };
                 stateRef.current = reset;
                 setSyncState(reset);
             }
@@ -362,7 +364,8 @@ const useDiscreteSyncedState = (lines, minActiveIndex = 0, enabled = true) => {
         if (!force && isPaused && nextPos === lastPosRef.current) {
             return;
         }
-        const posJumpMs = lastPosRef.current === null ? 0 : Math.abs(nextPos - lastPosRef.current);
+        const hadPrevPos = lastPosRef.current !== null;
+        const posJumpMs = hadPrevPos ? Math.abs(nextPos - lastPosRef.current) : 0;
         lastPosRef.current = nextPos;
 
         const nextEval = evaluateSyncState(lines, nextPos, minActiveIndex);
@@ -373,13 +376,15 @@ const useDiscreteSyncedState = (lines, minActiveIndex = 0, enabled = true) => {
             isRenderableNoteLine(lines[nextEval.activeLineIndex]),
             posJumpMs
         );
+        const nextSeekEpoch = hadPrevPos && posJumpMs >= IDLE_SEEK_THRESHOLD_MS ? (prev.seekEpoch || 0) + 1 : (prev.seekEpoch || 0);
         if (
             nextEval.activeLineIndex !== prev.activeLineIndex ||
             nextEval.idleStage !== prev.idleStage ||
             nextEval.isIdleExiting !== prev.isIdleExiting ||
-            nextEpoch !== prev.idleSeekEpoch
+            nextEpoch !== prev.idleSeekEpoch ||
+            nextSeekEpoch !== prev.seekEpoch
         ) {
-            const nextState = { ...nextEval, idleSeekEpoch: nextEpoch };
+            const nextState = { ...nextEval, idleSeekEpoch: nextEpoch, seekEpoch: nextSeekEpoch };
             stateRef.current = nextState;
             setSyncState(nextState);
         }
@@ -524,7 +529,7 @@ const evaluateCriticallyDampedSpring = (initialOffset, initialVelocity, elapsedS
 const shouldUseSpringScroll = ({ behavior, delta, velocity = 0, viewportHeight, reducedMotion, canAnimate }) => {
     if (behavior !== "smooth" || reducedMotion || !canAnimate) return false;
     const absDelta = Math.abs(delta || 0);
-    const maxSmoothJump = Math.max((viewportHeight || 0) * 1.5, 700);
+    const maxSmoothJump = Math.max((viewportHeight || 0) * 0.6, 420);
     return (absDelta >= 0.5 || Math.abs(velocity || 0) > SPRING_VELOCITY_EPSILON) && absDelta <= maxSmoothJump;
 };
 
@@ -539,6 +544,7 @@ const useAutoSnapScroller = ({
     targetRef,
     activeKey,
     trackKey,
+    seekKey = 0,
     lineCount = 0,
     enabled = true,
     snapDelayMs = AUTO_SNAP_DELAY_MS,
@@ -549,6 +555,7 @@ const useAutoSnapScroller = ({
     const lastViewportHeightRef = useRef(0);
     const snapTimerRef = useRef(null);
     const prevTrackKeyRef = useRef(trackKey);
+    const prevSeekKeyRef = useRef(seekKey);
     const springStateRef = useRef(null);
     const cascadeAnimsRef = useRef([]);
 
@@ -735,7 +742,7 @@ const useAutoSnapScroller = ({
         }
 
         cancelSpringScroll({ commit: false });
-        applyInstantScrollTop(container, nextTop, behavior);
+        applyInstantScrollTop(container, nextTop, canAnimate ? "auto" : behavior);
         return true;
     }, [containerRef, contentRef, targetRef, enabled, positionPercent, cancelSpringScroll, triggerCascadeWave, applyInstantScrollTop]);
 
@@ -779,11 +786,20 @@ const useAutoSnapScroller = ({
     }, [cancelSpringScroll, clearSnapTimer, setUserScrollingClass]);
 
     react.useLayoutEffect(() => {
-        if (prevTrackKeyRef.current !== trackKey) {
+        const trackChanged = prevTrackKeyRef.current !== trackKey;
+        if (trackChanged) {
             prevTrackKeyRef.current = trackKey;
+            prevSeekKeyRef.current = seekKey;
             hasInitialCenteredRef.current = false;
             lastViewportHeightRef.current = 0;
             cancelSpringScroll({ commit: false });
+            clearSnapTimer();
+            userScrollingRef.current = false;
+            setUserScrollingClass(false);
+        }
+        const seekChanged = !trackChanged && prevSeekKeyRef.current !== seekKey;
+        if (seekChanged) {
+            prevSeekKeyRef.current = seekKey;
             clearSnapTimer();
             userScrollingRef.current = false;
             setUserScrollingClass(false);
@@ -803,11 +819,11 @@ const useAutoSnapScroller = ({
             }
         }
         if (userScrollingRef.current) return;
-        const behavior = hasInitialCenteredRef.current ? "smooth" : "auto";
+        const behavior = !hasInitialCenteredRef.current || seekChanged ? "auto" : "smooth";
         if (scrollToTarget(behavior) && container && container.clientHeight > 0) {
             hasInitialCenteredRef.current = true;
         }
-    }, [enabled, activeKey, trackKey, positionPercent, containerRef, scrollToTarget, cancelSpringScroll, clearSnapTimer, setUserScrollingClass]);
+    }, [enabled, activeKey, trackKey, seekKey, positionPercent, containerRef, scrollToTarget, cancelSpringScroll, clearSnapTimer, setUserScrollingClass]);
 
     useEffect(() => {
         if (!enabled) return;
@@ -825,20 +841,21 @@ const useAutoSnapScroller = ({
             if (!userScrollingRef.current) {
                 const target = targetRef.current;
                 const activeSpring = springStateRef.current;
-                if (!viewportChanged && hasInitialCenteredRef.current && target) {
-                    if (activeSpring) {
-                        const updatedTop = computeCenteredScrollTop(
-                            nextHeight,
-                            target.offsetTop,
-                            target.offsetHeight,
-                            positionPercent
-                        );
-                        if (Math.abs(updatedTop - activeSpring.targetTop) < 1) {
-                            return;
-                        }
+                if (!viewportChanged && hasInitialCenteredRef.current && target && activeSpring) {
+                    const rawUpdatedTop = computeCenteredScrollTop(
+                        nextHeight,
+                        target.offsetTop,
+                        target.offsetHeight,
+                        positionPercent
+                    );
+                    const scrollHeight = Number(container.scrollHeight);
+                    const maxScrollTop = Number.isFinite(scrollHeight) && scrollHeight > nextHeight
+                        ? Math.max(0, scrollHeight - nextHeight)
+                        : Infinity;
+                    const updatedTop = Math.min(rawUpdatedTop, maxScrollTop);
+                    if (Math.abs(updatedTop - activeSpring.targetTop) < 1) {
+                        return;
                     }
-                    scrollToTarget("smooth");
-                    return;
                 }
                 scrollToTarget("auto");
             }
@@ -1135,7 +1152,7 @@ const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, i
 
     const lyricsId = useMemo(() => lyrics[0]?.text || "no-lyrics", [lyrics]);
 
-    const { activeLineIndex, idleStage, isIdleExiting, idleSeekEpoch } = useDiscreteSyncedState(lyricWithEmptyLines, 1, true);
+    const { activeLineIndex, idleStage, isIdleExiting, idleSeekEpoch, seekEpoch } = useDiscreteSyncedState(lyricWithEmptyLines, 1, true);
 
     const { scrollHandlers, resetUserScroll } = useAutoSnapScroller({
         containerRef: lyricContainerEle,
@@ -1143,6 +1160,7 @@ const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, i
         targetRef: activeLineEle,
         activeKey: activeLineIndex,
         trackKey: trackUri || lyricsId,
+        seekKey: seekEpoch,
         lineCount: lyricWithEmptyLines.length,
         enabled: true,
         positionPercent,
@@ -1308,7 +1326,7 @@ const SyncedExpandedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copy
 
     const positionPercent = CONFIG.visual["lyric-position"] ?? 50;
 
-    const { activeLineIndex, idleStage, isIdleExiting, idleSeekEpoch } = useDiscreteSyncedState(padded, 0, isReallySynced);
+    const { activeLineIndex, idleStage, isIdleExiting, idleSeekEpoch, seekEpoch } = useDiscreteSyncedState(padded, 0, isReallySynced);
 
     const { scrollHandlers, resetUserScroll } = useAutoSnapScroller({
         containerRef: pageRef,
@@ -1316,6 +1334,7 @@ const SyncedExpandedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copy
         targetRef: activeLineRef,
         activeKey: activeLineIndex,
         trackKey: trackUri || lyricsId,
+        seekKey: seekEpoch,
         lineCount: padded.length,
         enabled: isReallySynced,
         positionPercent,

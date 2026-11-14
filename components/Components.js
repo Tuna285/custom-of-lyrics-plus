@@ -851,40 +851,19 @@ const computeWordState = (
         const fallMax = Math.round(KARAOKE_FALL_MAX_MS * tempoScale);
         const fallMs = Math.min(fallMax, Math.max(fallMin, Math.round((460 + gDur * 0.14) * tempoScale)));
 
-        const singEndMs = Math.max(riseMs, gDur);
-        const singSustainDur = singEndMs - riseMs;
-        const totalSustainDur = Math.max(singSustainDur, fallStartMs - riseMs);
-        const wavePeriodMs = 60000 / clampedBpm;
-        const useSustainWave = singSustainDur >= Math.max(480, Math.round(wavePeriodMs * 0.85));
-
         if (gElapsed < riseMs) {
             const u = gElapsed / riseMs;
             const liftCurve = 0.5 * (1 - Math.cos(Math.PI * Math.pow(u, 0.85)));
             rawLift = KARAOKE_PEAK_LIFT_EM * liftCurve;
         } else if (gElapsed < fallStartMs) {
-            if (useSustainWave) {
-                if (gElapsed < singEndMs) {
-                    const v = (gElapsed - riseMs) / singSustainDur;
-                    const cycles = Math.max(1, Math.round(singSustainDur / wavePeriodMs));
-                    const amp = 0.44 * Math.min(1, singSustainDur / (wavePeriodMs * 1.1));
-                    const wave = 0.5 * (1 - Math.cos(2 * Math.PI * cycles * v));
-                    rawLift = KARAOKE_PEAK_LIFT_EM * (1 - amp * wave);
-                } else {
-                    rawLift = KARAOKE_PEAK_LIFT_EM;
-                }
-            } else {
-                const v = (gElapsed - riseMs) / totalSustainDur;
-                const sustain = 1 - 0.06 * 0.5 * (1 - Math.cos(Math.PI * v));
-                rawLift = KARAOKE_PEAK_LIFT_EM * sustain;
-            }
+            rawLift = KARAOKE_PEAK_LIFT_EM;
         } else if (gElapsed < fallStartMs + fallMs) {
             const s = (gElapsed - fallStartMs) / fallMs;
-            const startFraction = useSustainWave ? 1.0 : (totalSustainDur > 0 ? 0.94 : 1.0);
             const springAlpha = 1.95;
             const springOmega = 2.25 * Math.PI;
             const rawSpring = Math.exp(-springAlpha * s) * (Math.cos(springOmega * s) + (springAlpha / springOmega) * Math.sin(springOmega * s));
             const tailFade = s > 0.78 ? Math.pow(Math.cos(((s - 0.78) / 0.22) * Math.PI * 0.5), 2) : 1;
-            rawLift = KARAOKE_PEAK_LIFT_EM * startFraction * rawSpring * tailFade;
+            rawLift = KARAOKE_PEAK_LIFT_EM * rawSpring * tailFade;
         }
     }
 
