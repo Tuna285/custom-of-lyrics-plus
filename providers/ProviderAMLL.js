@@ -95,6 +95,8 @@ const ProviderAMLL = (() => {
     return {
       id: raw.id || spotifyIds[0] || "",
       rawLyricFile: raw.rawLyricFile || "",
+      title: titles[0] || "",
+      artist: artists.join(", ") || "",
       isrcs,
       spotifyIds,
       normTitles,
@@ -161,6 +163,71 @@ const ProviderAMLL = (() => {
     );
   }
 
+  async function fetchTtmlForMatch(match) {
+    if (!match) return null;
+    if (match.rawLyricFile) {
+      const encodedFile = match.rawLyricFile
+        .split("/")
+        .map((segment) => encodeURIComponent(segment))
+        .join("/");
+      const text = await fetchTextWithFallback(`raw-lyrics/${encodedFile}`);
+      if (text) return text;
+    }
+    if (match.id) {
+      return await fetchTextWithFallback(`spotify-lyrics/${encodeURIComponent(match.id)}.ttml`);
+    }
+    return null;
+  }
+
+  async function searchEntries(query, info = null, limit = 8) {
+    const cleanQ = normalizeText(query);
+    if (!cleanQ) return [];
+    const tokens = cleanQ.split(" ").filter(Boolean);
+    if (!tokens.length) return [];
+
+    const entries = await getIndexEntries();
+    if (!entries?.length) return [];
+
+    const trackMatch = typeof info?.uri === "string" ? info.uri.match(/^spotify:track:([A-Za-z0-9]+)$/) : null;
+    const trackId = trackMatch ? trackMatch[1] : null;
+    const infoIsrc = typeof info?.isrc === "string" ? info.isrc.trim().toUpperCase() : "";
+    const normQueryTitle = normalizeTitle(query);
+    const titleTokens = normQueryTitle ? normQueryTitle.split(" ").filter(Boolean) : [];
+
+    const scored = [];
+    for (const entry of entries) {
+      if (!entry) continue;
+      const idExact = (trackId && (entry.id === trackId || entry.spotifyIds.includes(trackId))) || (infoIsrc && entry.isrcs.includes(infoIsrc));
+      const joinedTitles = entry.normTitles.join(" ");
+      const haystack = `${joinedTitles} ${entry.normArtists.join(" ")}`.trim();
+
+      let tokenHits = 0;
+      for (const tok of tokens) {
+        if (haystack.includes(tok)) tokenHits++;
+      }
+
+      const titleMatch = titleTokens.length > 0 && titleTokens.every((tok) => joinedTitles.includes(tok));
+      if (!idExact && tokenHits < tokens.length && !titleMatch) continue;
+
+      const exactTitle = entry.normTitles.some((t) => t === cleanQ || t === normQueryTitle);
+      const startsTitle = entry.normTitles.some((t) => t.startsWith(cleanQ) || cleanQ.startsWith(t));
+      const score = (idExact ? 100 : 0) + (exactTitle ? 30 : 0) + (startsTitle ? 10 : 0) + tokenHits * 3;
+      scored.push({ entry, score });
+    }
+
+    scored.sort((a, b) => b.score - a.score);
+    return scored.slice(0, limit).map((s) => s.entry);
+  }
+
+  async function fetchParsedByEntry(entry, durationMs = 0) {
+    if (!entry) return null;
+    const ttmlText = await fetchTtmlForMatch(entry);
+    if (!ttmlText) return null;
+    const parsed = typeof TTMLParser !== "undefined" ? TTMLParser.parse(ttmlText, durationMs) : null;
+    if (!parsed?.unsynced?.length) return null;
+    return parsed;
+  }
+
   async function findLyrics(info) {
     if (!info) return { error: "No lyrics", uri: info?.uri || "" };
 
@@ -183,16 +250,7 @@ const ProviderAMLL = (() => {
       const entries = await getIndexEntries();
       const match = findIndexMatch(entries, info, trackId);
       if (match) {
-        if (match.rawLyricFile) {
-          const encodedFile = match.rawLyricFile
-            .split("/")
-            .map((segment) => encodeURIComponent(segment))
-            .join("/");
-          ttmlText = await fetchTextWithFallback(`raw-lyrics/${encodedFile}`);
-        }
-        if (!ttmlText && match.id) {
-          ttmlText = await fetchTextWithFallback(`spotify-lyrics/${encodeURIComponent(match.id)}.ttml`);
-        }
+        ttmlText = await fetchTtmlForMatch(match);
       }
     }
 
@@ -216,7 +274,7 @@ const ProviderAMLL = (() => {
     };
   }
 
-  return { findLyrics, getMetaValues, findIndexMatch, buildIndexEntry };
+  return { findLyrics, getMetaValues, findIndexMatch, buildIndexEntry, searchEntries, fetchParsedByEntry };
 })();
 
 if (typeof module !== "undefined" && module.exports) {

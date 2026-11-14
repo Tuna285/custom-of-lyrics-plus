@@ -457,6 +457,8 @@ window.LANG_EN = {
     "placeholder": "Search by song title, artist, or romaji...",
     "search": "Search",
     "all": "All",
+    "wordByWord": "Word-by-Word",
+    "wordBadge": "Word-by-Word",
     "searching": "Searching across providers…",
     "failed": "Search failed",
     "noResults": "No lyrics found across any provider. Try searching by original name or romaji.",

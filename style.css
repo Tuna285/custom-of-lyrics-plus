@@ -2708,6 +2708,12 @@ input[type="range"].lp-range::-moz-range-track {
   border: 1px solid color-mix(in srgb, var(--lp-accent) 40%, transparent);
 }
 
+.lp-badge--word {
+  background: color-mix(in srgb, #a855f7 20%, transparent);
+  color: #d8b4fe;
+  border: 1px solid color-mix(in srgb, #a855f7 48%, transparent);
+}
+
 .lp-badge--muted {
   background: var(--lp-surface-subtle);
   color: var(--lp-text-muted);

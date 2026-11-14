@@ -458,6 +458,8 @@ window.LANG_VI = {
     "placeholder": "Tìm theo tên bài hát, nghệ sĩ hoặc romaji...",
     "search": "Tìm",
     "all": "Tất cả",
+    "wordByWord": "Từng chữ",
+    "wordBadge": "Từng chữ",
     "searching": "Đang tìm kiếm trên các nguồn…",
     "failed": "Tìm kiếm thất bại",
     "noResults": "Không tìm thấy kết quả nào từ các nguồn. Hãy thử tìm bằng tên gốc hoặc romaji.",

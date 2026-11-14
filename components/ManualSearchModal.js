@@ -14,10 +14,59 @@ const ManualSearchModal = (() => {
     };
 
     const PROVIDER_META = {
+        amll: { name: "AMLL", color: "#a855f7", bg: "rgba(168, 85, 247, 0.16)", border: "rgba(168, 85, 247, 0.38)", textColor: "#c084fc" },
+        lrcred: { name: "lrc.red", color: "#06b6d4", bg: "rgba(6, 182, 212, 0.16)", border: "rgba(6, 182, 212, 0.38)", textColor: "#22d3ee" },
         netease: { name: "NetEase", color: "#e60026", bg: "rgba(230, 0, 38, 0.15)", border: "rgba(230, 0, 38, 0.35)", textColor: "#ff4d67" },
         lrclib: { name: "LRCLIB", color: "#2f80ed", bg: "rgba(47, 128, 237, 0.15)", border: "rgba(47, 128, 237, 0.35)", textColor: "#509bff" },
         musixmatch: { name: "Musixmatch", color: "#ff6000", bg: "rgba(255, 96, 0, 0.15)", border: "rgba(255, 96, 0, 0.35)", textColor: "#ff8533" },
         spotify: { name: "Spotify", color: "#1db954", bg: "rgba(29, 185, 84, 0.15)", border: "rgba(29, 185, 84, 0.35)", textColor: "#1ed760" },
+    };
+
+    const searchAMLL = async (query, info) => {
+        if (typeof ProviderAMLL?.searchEntries !== "function") return [];
+        try {
+            const entries = await ProviderAMLL.searchEntries(query, info, 8);
+            return (entries || []).map((entry) => ({
+                id: `amll_${entry.id}`,
+                title: entry.title || info?.title || entry.rawLyricFile || entry.id,
+                artist: entry.artist || info?.artist || "",
+                durationMs: 0,
+                provider: "amll",
+                providerName: PROVIDER_META.amll.name,
+                providerColor: PROVIDER_META.amll.textColor,
+                hasLyrics: true,
+                isSynced: true,
+                isWordSynced: true,
+                raw: entry,
+            }));
+        } catch (e) {
+            return [];
+        }
+    };
+
+    const searchLRCRed = async (query, info) => {
+        if (typeof ProviderLRCRed?.searchTracks !== "function") return [];
+        try {
+            const tracks = await ProviderLRCRed.searchTracks(query, info, 8);
+            return (tracks || []).map((track, idx) => {
+                const key = track.isrc || `${track.title || ""}_${track.artist || ""}_${idx}`;
+                return {
+                    id: `lrcred_${key}`,
+                    title: track.title || track.name || info?.title || "",
+                    artist: track.artist || track.artistName || info?.artist || "",
+                    durationMs: (track.duration || 0) * 1000,
+                    provider: "lrcred",
+                    providerName: PROVIDER_META.lrcred.name,
+                    providerColor: PROVIDER_META.lrcred.textColor,
+                    hasLyrics: true,
+                    isSynced: true,
+                    isWordSynced: Boolean(track.has_word_sync ?? track.hasWordSync ?? true),
+                    raw: track,
+                };
+            });
+        } catch (e) {
+            return [];
+        }
     };
 
     function isProviderEnabled(key) {
@@ -82,8 +131,15 @@ const ManualSearchModal = (() => {
             const list = await res.json();
             if (!Array.isArray(list) || list.length === 0) return [];
 
-            return list.slice(0, 8).map(item => {
-                const hasSynced = !!item.syncedLyrics;
+            const hasWordLrc = (item) => Boolean(
+                item?.hasWordSync ||
+                item?.lyricsfile ||
+                (typeof item?.syncedLyrics === "string" && /<\d{1,3}:\d{2}(?:[.:]\d+)?>/.test(item.syncedLyrics))
+            );
+            const sortedList = [...list].sort((a, b) => Number(hasWordLrc(b)) - Number(hasWordLrc(a)));
+            return sortedList.slice(0, 8).map(item => {
+                const hasWord = hasWordLrc(item);
+                const hasSynced = !!(item.syncedLyrics || item.lyricsfile);
                 const hasPlain = !!item.plainLyrics;
                 return {
                     id: `lrclib_${item.id}`,
@@ -95,6 +151,7 @@ const ManualSearchModal = (() => {
                     providerColor: PROVIDER_META.lrclib.textColor,
                     hasLyrics: hasSynced || hasPlain,
                     isSynced: hasSynced,
+                    isWordSynced: hasWord,
                     raw: item,
                 };
             });
@@ -133,9 +190,13 @@ const ManualSearchModal = (() => {
             const trackList = res?.message?.body?.track_list;
             if (!Array.isArray(trackList) || trackList.length === 0) return [];
 
-            return trackList.map(t => {
+            const sortedTracks = [...trackList].sort(
+                (a, b) => Number(Boolean(b?.track?.has_richsync)) - Number(Boolean(a?.track?.has_richsync))
+            );
+            return sortedTracks.map(t => {
                 const trk = t.track;
-                const hasSub = !!trk.has_subtitles;
+                const hasWord = !!trk.has_richsync;
+                const hasSub = !!(trk.has_subtitles || hasWord);
                 const hasLyr = !!(trk.has_lyrics || trk.has_lyrics_crowd);
                 return {
                     id: `musixmatch_${trk.track_id}`,
@@ -147,6 +208,7 @@ const ManualSearchModal = (() => {
                     providerColor: PROVIDER_META.musixmatch.textColor,
                     hasLyrics: hasSub || hasLyr,
                     isSynced: hasSub,
+                    isWordSynced: hasWord,
                     raw: trk,
                 };
             });
@@ -280,9 +342,11 @@ const ManualSearchModal = (() => {
                 try {
                     // Fire parallel searches across all available providers
                     const searchPromises = [
-                        searchNetEase(cleanQuery, info),
+                        searchAMLL(cleanQuery, info),
+                        searchLRCRed(cleanQuery, info),
                         searchLRCLIB(cleanQuery, info),
                         searchMusixmatch(cleanQuery, info),
+                        searchNetEase(cleanQuery, info),
                         searchSpotify(cleanQuery, info),
                     ];
 
@@ -345,6 +409,7 @@ const ManualSearchModal = (() => {
             const pick = async (item) => {
                 setStatus("loading");
                 try {
+                    let karaoke = null;
                     let synced = null;
                     let unsynced = null;
                     let neteaseTranslation = null;
@@ -385,19 +450,44 @@ const ManualSearchModal = (() => {
                             }
                         }
                         copyright = "网易云音乐 (NetEase Cloud Music)";
+                    } else if (item.provider === "amll") {
+                        if (typeof ProviderAMLL?.fetchParsedByEntry !== "function") {
+                            throw new Error("AMLL provider is unavailable");
+                        }
+                        const parsed = await ProviderAMLL.fetchParsedByEntry(item.raw, item.durationMs || info?.duration || 0);
+                        if (!parsed || (!parsed.karaoke?.length && !parsed.synced?.length && !parsed.unsynced?.length)) {
+                            throw new Error("No lyrics found on AMLL for this track");
+                        }
+                        karaoke = parsed.karaoke || null;
+                        synced = parsed.synced || null;
+                        unsynced = parsed.unsynced || parsed.synced || null;
+                    } else if (item.provider === "lrcred") {
+                        if (typeof ProviderLRCRed?.fetchLyricsByTrack !== "function") {
+                            throw new Error("lrc.red provider is unavailable");
+                        }
+                        const parsed = await ProviderLRCRed.fetchLyricsByTrack(item.raw, item.durationMs || info?.duration || 0);
+                        if (!parsed || (!parsed.karaoke?.length && !parsed.synced?.length && !parsed.unsynced?.length)) {
+                            throw new Error("No lyrics found on lrc.red for this track");
+                        }
+                        karaoke = parsed.karaoke || null;
+                        synced = parsed.synced || null;
+                        unsynced = parsed.unsynced || parsed.synced || null;
+                        copyright = parsed.copyright || null;
                     } else if (item.provider === "lrclib") {
                         const rawItem = item.raw;
                         if (rawItem.lyricsfile && typeof Lyricsfile !== "undefined") {
                             const parsedYaml = await Lyricsfile.parseYaml(rawItem.lyricsfile, info?.duration || 0);
+                            karaoke = parsedYaml?.karaoke || null;
                             synced = parsedYaml?.synced || null;
                             unsynced = parsedYaml?.unsynced || parsedYaml?.synced || null;
                         }
-                        if (!synced && !unsynced) {
+                        if (!synced && !unsynced && !karaoke) {
                             const lrcContent = rawItem.syncedLyrics || rawItem.plainLyrics;
                             if (!lrcContent?.trim()) {
                                 throw new Error("No lyrics found on LRCLIB for this track");
                             }
                             const parsed = Utils.parseLocalLyrics(lrcContent);
+                            karaoke = parsed?.karaoke || null;
                             synced = rawItem.syncedLyrics ? parsed.synced : null;
                             unsynced = parsed.unsynced || parsed.synced;
                         }
@@ -405,7 +495,7 @@ const ManualSearchModal = (() => {
                     } else if (item.provider === "musixmatch") {
                         let token = CONFIG.providers?.musixmatch?.token || localStorage.getItem("lyrics-plus:provider:musixmatch:token");
                         const querySubtitles = async (tVal) => {
-                            const url = `https://apic-appmobile.musixmatch.com/ws/1.1/macro.subtitles.get?format=json&namespace=lyrics_richsynched&subtitle_format=mxm&app_id=mac-ios-v2.0&track_id=${item.raw.track_id}&usertoken=${tVal}`;
+                            const url = `https://apic-appmobile.musixmatch.com/ws/1.1/macro.subtitles.get?format=json&namespace=lyrics_richsynched&subtitle_format=mxm&optional_calls=track.richsync&richsync_compact_type=words&part=track_lyrics_translation_status,track_structure,track_performer_tagging&app_id=mac-ios-v2.0&track_id=${item.raw.track_id}&usertoken=${tVal}`;
                             if (typeof ProviderMusixmatch?.fetchMxm === "function") {
                                 return await ProviderMusixmatch.fetchMxm(url);
                             }
@@ -425,6 +515,7 @@ const ManualSearchModal = (() => {
                         synced = ProviderMusixmatch.getSynced(body);
                         const mxmKaraoke = ProviderMusixmatch.getKaraoke?.(body);
                         if (mxmKaraoke?.length) {
+                            karaoke = mxmKaraoke;
                             const pickVocalMeta = (src, fallback = null) => ({
                                 ...((src?.performer || fallback?.performer) ? { performer: src?.performer || fallback.performer } : {}),
                                 ...((src?.agent || fallback?.agent) ? { agent: src?.agent || fallback.agent } : {}),
@@ -490,31 +581,38 @@ const ManualSearchModal = (() => {
                         }, 30 * 24 * 60 * 60 * 1000).catch(() => {});
                     }
 
-                    const karaoke =
-                        Array.isArray(synced) && synced.some((line) => line?.words?.length)
-                            ? synced.map((line) => {
-                                  const words = line.words || [
-                                      {
-                                          word: line.text || "♪",
-                                          startTime: line.startTime,
-                                          endTime: line.endTime ?? line.startTime,
-                                          time: Math.max(0, (line.endTime ?? line.startTime) - line.startTime),
-                                      },
-                                  ];
-                                  return {
-                                      startTime: line.startTime,
-                                      ...(typeof line.endTime === "number" ? { endTime: line.endTime } : {}),
-                                      text: words,
-                                      words,
-                                      originalText: line.originalText || line.text || "♪",
-                                  };
-                              })
-                            : null;
+                    const finalKaraoke =
+                        Array.isArray(karaoke) && karaoke.length
+                            ? karaoke
+                            : Array.isArray(synced) && synced.some((line) => line?.words?.length)
+                              ? synced.map((line) => {
+                                    const words = line.words || [
+                                        {
+                                            word: line.text || "♪",
+                                            startTime: line.startTime,
+                                            endTime: line.endTime ?? line.startTime,
+                                            time: Math.max(0, (line.endTime ?? line.startTime) - line.startTime),
+                                        },
+                                    ];
+                                    return {
+                                        startTime: line.startTime,
+                                        ...(typeof line.endTime === "number" ? { endTime: line.endTime } : {}),
+                                        text: words,
+                                        words,
+                                        originalText: line.originalText || line.text || "♪",
+                                        ...(line.performer ? { performer: line.performer } : {}),
+                                        ...(line.agent ? { agent: line.agent } : {}),
+                                        ...(line.agentType ? { agentType: line.agentType } : {}),
+                                        ...(line.isBackground ? { isBackground: true } : {}),
+                                        ...(line.bgVocal ? { bgVocal: line.bgVocal } : {}),
+                                    };
+                                })
+                              : null;
                     onFound?.({
                         uri: info?.uri || "",
                         provider: item.provider,
                         copyright: copyright,
-                        karaoke,
+                        karaoke: finalKaraoke,
                         synced,
                         unsynced,
                         genius: null,
@@ -544,8 +642,9 @@ const ManualSearchModal = (() => {
 
             // Calculate item counts per provider
             const counts = react.useMemo(() => {
-                const c = { all: results.length, netease: 0, lrclib: 0, musixmatch: 0, spotify: 0 };
+                const c = { all: results.length, word: 0, amll: 0, lrcred: 0, netease: 0, lrclib: 0, musixmatch: 0, spotify: 0 };
                 results.forEach(r => {
+                    if (r.isWordSynced) c.word++;
                     if (c[r.provider] !== undefined) c[r.provider]++;
                 });
                 return c;
@@ -554,6 +653,7 @@ const ManualSearchModal = (() => {
             // Filtered results
             const filteredResults = react.useMemo(() => {
                 if (selectedFilter === "all") return results;
+                if (selectedFilter === "word") return results.filter(r => r.isWordSynced);
                 return results.filter(r => r.provider === selectedFilter);
             }, [results, selectedFilter]);
 
@@ -622,15 +722,20 @@ const ManualSearchModal = (() => {
                 results.length > 0 && react.createElement("div", { className: "lp-chip-row" },
                     [
                         { key: "all", label: getText("manualSearchModal.all") || "All" },
-                        { key: "netease", label: "NetEase" },
+                        { key: "word", label: getText("manualSearchModal.wordByWord") || "Word-by-Word" },
+                        { key: "amll", label: "AMLL" },
+                        { key: "lrcred", label: "lrc.red" },
                         { key: "lrclib", label: "LRCLIB" },
                         { key: "musixmatch", label: "Musixmatch" },
+                        { key: "netease", label: "NetEase" },
                         { key: "spotify", label: "Spotify" },
                     ].map(chip => {
                         const count = counts[chip.key] || 0;
                         if (chip.key !== "all" && count === 0) return null;
                         const isSelected = selectedFilter === chip.key;
-                        const meta = PROVIDER_META[chip.key];
+                        const meta = chip.key === "word"
+                            ? { bg: "rgba(168, 85, 247, 0.18)", color: "#a855f7", textColor: "#d8b4fe" }
+                            : PROVIDER_META[chip.key];
                         return react.createElement("button", {
                             key: chip.key,
                             type: "button",
@@ -667,7 +772,14 @@ const ManualSearchModal = (() => {
                         const isPicked = item.id === selectedId;
                         const syncBadgeClass = !item.hasLyrics
                             ? "lp-badge lp-badge--danger"
-                            : (item.isSynced ? "lp-badge lp-badge--success" : "lp-badge lp-badge--warning");
+                            : item.isWordSynced
+                              ? "lp-badge lp-badge--word"
+                              : (item.isSynced ? "lp-badge lp-badge--success" : "lp-badge lp-badge--warning");
+                        const syncBadgeText = !item.hasLyrics
+                            ? "No Lyrics"
+                            : item.isWordSynced
+                              ? (getText("manualSearchModal.wordBadge") || "Word-by-Word")
+                              : (item.isSynced ? "Synced" : "Unsynced");
 
                         return react.createElement("button", {
                             key: item.id,
@@ -691,7 +803,7 @@ const ManualSearchModal = (() => {
                                     item.hasLyrics !== undefined && react.createElement("span", {
                                         className: syncBadgeClass,
                                         style: { textTransform: "uppercase" },
-                                    }, !item.hasLyrics ? "No Lyrics" : (item.isSynced ? "Synced" : "Unsynced"))
+                                    }, syncBadgeText)
                                 ),
                                 react.createElement("div", { className: "lp-result-sub" }, item.artist)
                             ),

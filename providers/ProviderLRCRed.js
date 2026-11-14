@@ -74,17 +74,61 @@ const ProviderLRCRed = (() => {
     return null;
   }
 
+  async function searchTracks(query, info = null, limit = 8) {
+    const cleanQ = (query || "").trim();
+    if (!cleanQ) return [];
+
+    const results = [];
+    const seenIsrc = new Set();
+
+    // Prepend exact ISRC hit on initial search when available
+    if (info && /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/i.test(info.isrc || "")) {
+      const initialQuery = `${info.title || ""} ${info.artist || ""}`.trim().toLowerCase();
+      if (!initialQuery || cleanQ.toLowerCase() === initialQuery) {
+        try {
+          const isrcRes = await request(`/s/${info.isrc.toUpperCase()}.json`);
+          const isrcTrack = isrcRes && (await isrcRes.json());
+          if (isrcTrack?.isrc) {
+            seenIsrc.add(isrcTrack.isrc);
+            results.push(isrcTrack);
+          }
+        } catch (_) {}
+      }
+    }
+
+    try {
+      const response = await request(`/search.json?q=${encodeURIComponent(cleanQ)}`);
+      const search = response && (await response.json());
+      const hits = Array.isArray(search?.hits) ? search.hits : [];
+      for (const hit of hits) {
+        if (!hit?.isrc || seenIsrc.has(hit.isrc)) continue;
+        seenIsrc.add(hit.isrc);
+        results.push(hit);
+        if (results.length >= limit) break;
+      }
+    } catch (_) {}
+
+    return results.slice(0, limit);
+  }
+
+  async function fetchLyricsByTrack(track, durationMs = 0) {
+    if (!track?.isrc) return null;
+    const response = await request(`/s/${encodeURIComponent(track.isrc)}.lyricsfile.yaml`);
+    if (!response) return null;
+    const lyrics = await Lyricsfile.parseYaml(await response.text(), durationMs);
+    if (!lyrics?.unsynced?.length && !lyrics?.synced?.length && !lyrics?.karaoke?.length) return null;
+    return { ...lyrics, karaoke: lyrics.karaoke || null, provider: "lrc.red", copyright: null };
+  }
+
   async function findLyrics(info) {
     const track = await findTrack(info);
     if (!track) return { error: "No lyrics", uri: info.uri };
-    const response = await request(`/s/${encodeURIComponent(track.isrc)}.lyricsfile.yaml`);
-    if (!response) return { error: "No lyrics", uri: info.uri };
-    const lyrics = await Lyricsfile.parseYaml(await response.text(), info.duration);
-    if (!lyrics?.unsynced?.length) return { error: "No lyrics", uri: info.uri };
-    return { ...lyrics, karaoke: lyrics.karaoke || null, uri: info.uri, provider: "lrc.red", copyright: null };
+    const lyrics = await fetchLyricsByTrack(track, info.duration);
+    if (!lyrics) return { error: "No lyrics", uri: info.uri };
+    return { ...lyrics, uri: info.uri };
   }
 
-  return { findLyrics };
+  return { findLyrics, searchTracks, fetchLyricsByTrack };
 })();
 
 window.ProviderLRCRed = ProviderLRCRed;
