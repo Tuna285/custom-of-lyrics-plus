@@ -33,6 +33,8 @@ const IDLE_GRACE_MS = 1500;
 // Minimum time the "♪" must remain visible before the next lyric, otherwise skip it.
 // Set to 5s to guarantee comfortable, unhurried 3-dot animation without fast flashing.
 const IDLE_MIN_VISIBLE_MS = 5000;
+const IDLE_EXIT_LEAD_MS = 1200;
+const IDLE_SEEK_THRESHOLD_MS = 1000;
 // Minimum raw interval between consecutive lines before we'll even consider inserting "♪".
 const GAP_THRESHOLD_MIN = 10500;
 const GAP_THRESHOLD_MAX = 16000;
@@ -205,7 +207,27 @@ const buildPaddedLyrics = (lyrics, leadingEmptyCount = 2) => {
     return merged;
 };
 
-const renderIdlingIndicator = ({ startTime, nextLineStartTime, position, isActive, animationIndex, isPadding, key, ref }) => {
+const findActiveLineIndex = (lines, pos, minIndex = 0) => {
+    for (let i = lines.length - 1; i >= minIndex; i--) {
+        const line = lines[i];
+        if (line && pos >= (line.startTime || 0)) {
+            return i;
+        }
+    }
+    return 0;
+};
+
+const isRenderableNoteTexts = (mainText, subText, subText2) => {
+    return isReallyNote(mainText) && (!subText || isReallyNote(subText)) && (!subText2 || isReallyNote(subText2));
+};
+
+const isRenderableNoteLine = (line) => {
+    if (!line || typeof Utils === "undefined") return false;
+    const { mainText, subText, subText2 } = Utils.getDisplayTexts(line.text, line.originalText, line.text2);
+    return isRenderableNoteTexts(mainText, subText, subText2);
+};
+
+const getIdlingTiming = (startTime, nextLineStartTime, pos) => {
     const currentStartTime = Number(startTime) || 0;
     const nextStartTime = Number.isFinite(Number(nextLineStartTime)) && Number(nextLineStartTime) > 0
         ? Number(nextLineStartTime)
@@ -217,19 +239,137 @@ const renderIdlingIndicator = ({ startTime, nextLineStartTime, position, isActiv
     }
 
     const duration = Math.max(rawDuration, IDLE_MIN_VISIBLE_MS);
-    const progress = Math.min(Math.max((position - currentStartTime) / duration, 0), 1);
-    // Discretize into 4 stages so React.memo skips 60fps intermediate frame updates
-    const stage = progress >= 0.66 ? 3 : progress >= 0.33 ? 2 : progress >= 0.05 ? 1 : 0;
+    const activeDuration = Math.max(duration - IDLE_EXIT_LEAD_MS, 1);
+    const activeProgress = Math.min(Math.max((pos - currentStartTime) / activeDuration, 0), 1);
+    // Time dot 3's glow peak (85% of idlingPulse) to land right at activeDuration so exit begins immediately after peak
+    const stage = activeProgress >= 0.65 ? 3 : activeProgress >= 0.35 ? 2 : activeProgress >= 0.05 ? 1 : 0;
+
+    return {
+        delay: activeDuration * 0.4,
+        stage,
+        isExiting: pos >= nextStartTime - IDLE_EXIT_LEAD_MS,
+    };
+};
+
+const evaluateSyncState = (lines, pos, minActiveIndex = 0) => {
+    const activeLineIndex = findActiveLineIndex(lines, pos, minActiveIndex);
+    const activeLine = lines[activeLineIndex];
+    let idleStage = 0;
+    let isIdleExiting = false;
+
+    if (isRenderableNoteLine(activeLine)) {
+        const nextLine = lines[activeLineIndex + 1];
+        const idle = getIdlingTiming(activeLine.startTime, nextLine?.startTime, pos);
+        if (idle) {
+            idleStage = idle.stage;
+            isIdleExiting = idle.isExiting;
+        }
+    }
+
+    return { activeLineIndex, idleStage, isIdleExiting };
+};
+
+const resolveNextIdleSeekEpoch = (prevState, nextState, isNoteLine, posJumpMs = 0) => {
+    const prevEpoch = prevState?.idleSeekEpoch || 0;
+    if (!isNoteLine) return prevEpoch;
+    if (posJumpMs >= IDLE_SEEK_THRESHOLD_MS) {
+        return prevEpoch + 1;
+    }
+    if (
+        prevState &&
+        (nextState.activeLineIndex < prevState.activeLineIndex ||
+            (nextState.activeLineIndex === prevState.activeLineIndex &&
+                (nextState.idleStage < prevState.idleStage || (prevState.isIdleExiting && !nextState.isIdleExiting))))
+    ) {
+        return prevEpoch + 1;
+    }
+    return prevEpoch;
+};
+
+const useDiscreteSyncedState = (lines, minActiveIndex = 0, enabled = true) => {
+    const [syncState, setSyncState] = useState(() => {
+        if (!enabled) {
+            return { activeLineIndex: 0, idleStage: 0, isIdleExiting: false, idleSeekEpoch: 0 };
+        }
+        return {
+            ...evaluateSyncState(lines, getSyncedPlaybackPosition(), minActiveIndex),
+            idleSeekEpoch: 0,
+        };
+    });
+    const stateRef = useRef(syncState);
+    const lastPosRef = useRef(null);
+    stateRef.current = syncState;
+
+    const syncFromPosition = useCallback((force = false) => {
+        if (!enabled) {
+            const prev = stateRef.current;
+            if (prev.activeLineIndex !== 0 || prev.idleStage !== 0 || prev.isIdleExiting || prev.idleSeekEpoch !== 0) {
+                const reset = { activeLineIndex: 0, idleStage: 0, isIdleExiting: false, idleSeekEpoch: 0 };
+                stateRef.current = reset;
+                setSyncState(reset);
+            }
+            return;
+        }
+
+        const nextPos = getSyncedPlaybackPosition();
+        const isPaused = typeof Spicetify !== "undefined" ? Spicetify.Player?.data?.is_paused : false;
+        if (!force && isPaused && nextPos === lastPosRef.current) {
+            return;
+        }
+        const posJumpMs = lastPosRef.current === null ? 0 : Math.abs(nextPos - lastPosRef.current);
+        lastPosRef.current = nextPos;
+
+        const nextEval = evaluateSyncState(lines, nextPos, minActiveIndex);
+        const prev = stateRef.current;
+        const nextEpoch = resolveNextIdleSeekEpoch(
+            prev,
+            nextEval,
+            isRenderableNoteLine(lines[nextEval.activeLineIndex]),
+            posJumpMs
+        );
+        if (
+            nextEval.activeLineIndex !== prev.activeLineIndex ||
+            nextEval.idleStage !== prev.idleStage ||
+            nextEval.isIdleExiting !== prev.isIdleExiting ||
+            nextEpoch !== prev.idleSeekEpoch
+        ) {
+            const nextState = { ...nextEval, idleSeekEpoch: nextEpoch };
+            stateRef.current = nextState;
+            setSyncState(nextState);
+        }
+    }, [lines, minActiveIndex, enabled]);
+
+    useEffect(() => {
+        syncFromPosition(true);
+    }, [syncFromPosition]);
+
+    useTrackPosition(() => {
+        syncFromPosition(false);
+    }, enabled);
+
+    return syncState;
+};
+
+const renderIdlingIndicator = ({ startTime, nextLineStartTime, isActive, idleStage = 0, isIdleExiting = false, idleSeekEpoch = 0, animationIndex, isPadding, key, ref }) => {
+    const timing = getIdlingTiming(startTime, nextLineStartTime, Number(startTime) || 0);
+    if (!timing) {
+        return null;
+    }
+
+    const active = Boolean(isActive);
+    const isExited = !active && animationIndex < 0;
+    const stage = active ? idleStage : isExited ? 3 : 0;
+    const isExiting = active && Boolean(isIdleExiting);
 
     return react.createElement(IdlingIndicator, {
-        isActive,
+        isActive: active,
         stage,
-        delay: duration / 3,
-        positionIndex: animationIndex,
-        animationIndex: (animationIndex < 0 ? 0 : animationIndex) + 1,
+        delay: timing.delay,
         blurIndex: Math.abs(animationIndex),
         isPadding,
-        isExiting: animationIndex < 0 || position >= nextStartTime,
+        isExiting,
+        isExited,
+        seekKey: active ? idleSeekEpoch : 0,
         key,
         ref,
     });
@@ -262,6 +402,367 @@ const createLineContextHandler = (setMenuState, lyrics, rawIndex, subText) => {
     };
 };
 
+const clampNumber = (value, min, max) => Math.min(max, Math.max(min, value));
+
+const normalizeLineWindowCount = (value, fallback) => {
+    const parsed = Number.parseInt(value, 10);
+    return Number.isFinite(parsed) ? Math.max(0, parsed) : fallback;
+};
+
+const isLineOutsideWindow = (animationIndex, linesBefore, linesAfter) =>
+    (animationIndex < 0 && -animationIndex > linesBefore) || animationIndex > linesAfter;
+
+const isEmptySpacerLine = (line) => {
+    if (!line || line.isIntro) return false;
+    if (line.rawIndex !== undefined) return false;
+    if (Array.isArray(line.text)) return line.text.length === 0;
+    return !line.text;
+};
+
+const computeCenteredScrollTop = (containerHeight, elementTop, elementHeight, positionPercent = 50) => {
+    const viewport = Number.isFinite(containerHeight) ? Math.max(0, containerHeight) : 0;
+    const top = Number.isFinite(elementTop) ? elementTop : 0;
+    const height = Number.isFinite(elementHeight) ? Math.max(0, elementHeight) : 0;
+    const numericPos = Number(positionPercent);
+    const ratio = clampNumber(Number.isFinite(numericPos) ? numericPos : 50, 0, 100) / 100;
+    return Math.max(0, Math.round(top + height / 2 - viewport * ratio));
+};
+
+const AUTO_SNAP_DELAY_MS = 2500;
+const SPRING_OMEGA = 7.2;
+const SPRING_SETTLE_EPSILON = 0.25;
+const SPRING_VELOCITY_EPSILON = 5;
+const SPRING_MAX_DURATION_SEC = 1.6;
+
+const getBlurTier = (distance) => Math.min(3, Math.abs(distance || 0));
+
+const prefersReducedMotion = () =>
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+const getAnimationTimestampMs = () =>
+    typeof performance !== "undefined" && typeof performance.now === "function"
+        ? performance.now()
+        : Date.now();
+
+/**
+ * Critically damped harmonic oscillator (zeta = 1, 0% overshoot).
+ * Keeps consecutive line switches C1-continuous by carrying current offset and velocity forward.
+ */
+const evaluateCriticallyDampedSpring = (initialOffset, initialVelocity, elapsedSec, omega = SPRING_OMEGA) => {
+    const t = Math.max(0, Number.isFinite(elapsedSec) ? elapsedSec : 0);
+    const decay = Math.exp(-omega * t);
+    const coeff = initialVelocity + omega * initialOffset;
+    const offset = (initialOffset + coeff * t) * decay;
+    const velocity = (initialVelocity - omega * coeff * t) * decay;
+    const settled =
+        t >= SPRING_MAX_DURATION_SEC ||
+        (Math.abs(offset) <= SPRING_SETTLE_EPSILON && Math.abs(velocity) <= SPRING_VELOCITY_EPSILON);
+    return settled
+        ? { offset: 0, velocity: 0, settled: true }
+        : { offset, velocity, settled: false };
+};
+
+const shouldUseSpringScroll = ({ behavior, delta, velocity = 0, viewportHeight, reducedMotion, canAnimate }) => {
+    if (behavior !== "smooth" || reducedMotion || !canAnimate) return false;
+    const absDelta = Math.abs(delta || 0);
+    const maxSmoothJump = Math.max((viewportHeight || 0) * 1.5, 700);
+    return (absDelta >= 0.5 || Math.abs(velocity || 0) > SPRING_VELOCITY_EPSILON) && absDelta <= maxSmoothJump;
+};
+
+/**
+ * Keeps the active synced lyric aligned inside a scrollable container while allowing
+ * free manual wheel/touch/scrollbar scrolling with a delayed smooth snap-back,
+ * unified critically-damped spring scrolling, and IntersectionObserver offscreen culling.
+ */
+const useAutoSnapScroller = ({
+    containerRef,
+    contentRef,
+    targetRef,
+    activeKey,
+    trackKey,
+    lineCount = 0,
+    enabled = true,
+    snapDelayMs = AUTO_SNAP_DELAY_MS,
+    positionPercent = 50,
+}) => {
+    const userScrollingRef = useRef(false);
+    const hasInitialCenteredRef = useRef(false);
+    const lastViewportHeightRef = useRef(0);
+    const snapTimerRef = useRef(null);
+    const prevTrackKeyRef = useRef(trackKey);
+    const springStateRef = useRef(null);
+
+    const cancelSpringScroll = useCallback(() => {
+        const activeSpring = springStateRef.current;
+        if (!activeSpring) return;
+        if (activeSpring.rafId && typeof cancelAnimationFrame === "function") {
+            cancelAnimationFrame(activeSpring.rafId);
+        }
+        springStateRef.current = null;
+    }, []);
+
+    const setUserScrollingClass = useCallback((active) => {
+        const container = containerRef.current;
+        if (container && container.classList) {
+            container.classList.toggle("user-scrolling", active);
+        }
+    }, [containerRef]);
+
+    const applyInstantScrollTop = useCallback((container, top, behavior = "auto") => {
+        if (typeof container.scrollTo === "function") {
+            container.scrollTo({ top, behavior });
+        } else {
+            container.scrollTop = top;
+        }
+    }, []);
+
+    const scrollToTarget = useCallback((behavior = "smooth") => {
+        if (!enabled) return false;
+        const container = containerRef.current;
+        const target = targetRef.current;
+        if (!container || !target) return false;
+        const rawTop = computeCenteredScrollTop(
+            container.clientHeight,
+            target.offsetTop,
+            target.offsetHeight,
+            positionPercent
+        );
+        const scrollHeight = Number(container.scrollHeight);
+        const maxScrollTop = Number.isFinite(scrollHeight) && scrollHeight > container.clientHeight
+            ? Math.max(0, scrollHeight - container.clientHeight)
+            : Infinity;
+        const nextTop = Math.min(rawTop, maxScrollTop);
+
+        const nowMs = getAnimationTimestampMs();
+        let currentTop = Number.isFinite(container.scrollTop) ? container.scrollTop : 0;
+        let currentVelocity = 0;
+
+        if (springStateRef.current) {
+            const active = springStateRef.current;
+            const elapsedSec = Math.max(0, (nowMs - active.startTimeMs) / 1000);
+            const current = evaluateCriticallyDampedSpring(active.initialOffset, active.initialVelocity, elapsedSec);
+            currentTop = active.targetTop + current.offset;
+            currentVelocity = current.velocity;
+            if (behavior === "smooth" && Math.abs(nextTop - active.targetTop) < 0.5) {
+                return true;
+            }
+        }
+
+        const delta = nextTop - currentTop;
+        const canAnimate =
+            typeof requestAnimationFrame === "function" &&
+            Number.isFinite(container.scrollTop);
+
+        if (shouldUseSpringScroll({
+            behavior,
+            delta,
+            velocity: currentVelocity,
+            viewportHeight: container.clientHeight,
+            reducedMotion: prefersReducedMotion(),
+            canAnimate,
+        })) {
+            cancelSpringScroll();
+            const initialOffset = currentTop - nextTop;
+            const state = {
+                targetTop: nextTop,
+                initialOffset,
+                initialVelocity: currentVelocity,
+                startTimeMs: nowMs,
+                rafId: 0,
+            };
+            springStateRef.current = state;
+
+            const tick = (frameTimeMs) => {
+                if (springStateRef.current !== state) return;
+                const sampleMs = Number.isFinite(frameTimeMs)
+                    ? Math.max(frameTimeMs, state.startTimeMs)
+                    : getAnimationTimestampMs();
+                const elapsedSec = Math.max(0, (sampleMs - state.startTimeMs) / 1000);
+                const next = evaluateCriticallyDampedSpring(state.initialOffset, state.initialVelocity, elapsedSec);
+                if (next.settled) {
+                    container.scrollTop = state.targetTop;
+                    springStateRef.current = null;
+                    return;
+                }
+                container.scrollTop = state.targetTop + next.offset;
+                state.rafId = requestAnimationFrame(tick);
+            };
+
+            state.rafId = requestAnimationFrame(tick);
+            return true;
+        }
+
+        cancelSpringScroll();
+        applyInstantScrollTop(container, nextTop, behavior);
+        return true;
+    }, [containerRef, targetRef, enabled, positionPercent, cancelSpringScroll, applyInstantScrollTop]);
+
+    const clearSnapTimer = useCallback(() => {
+        if (snapTimerRef.current) {
+            clearTimeout(snapTimerRef.current);
+            snapTimerRef.current = null;
+        }
+    }, []);
+
+    const resetUserScroll = useCallback((snapBehavior = "smooth") => {
+        clearSnapTimer();
+        userScrollingRef.current = false;
+        setUserScrollingClass(false);
+        if (snapBehavior) {
+            scrollToTarget(snapBehavior);
+        }
+    }, [clearSnapTimer, setUserScrollingClass, scrollToTarget]);
+
+    const pauseForUserScroll = useCallback(() => {
+        if (!enabled) return;
+        cancelSpringScroll();
+        userScrollingRef.current = true;
+        setUserScrollingClass(true);
+        clearSnapTimer();
+        snapTimerRef.current = setTimeout(() => {
+            snapTimerRef.current = null;
+            userScrollingRef.current = false;
+            setUserScrollingClass(false);
+            scrollToTarget("smooth");
+        }, snapDelayMs);
+    }, [enabled, snapDelayMs, cancelSpringScroll, clearSnapTimer, setUserScrollingClass, scrollToTarget]);
+
+    useEffect(() => {
+        return () => {
+            cancelSpringScroll();
+            clearSnapTimer();
+            userScrollingRef.current = false;
+            setUserScrollingClass(false);
+        };
+    }, [cancelSpringScroll, clearSnapTimer, setUserScrollingClass]);
+
+    react.useLayoutEffect(() => {
+        if (prevTrackKeyRef.current !== trackKey) {
+            prevTrackKeyRef.current = trackKey;
+            hasInitialCenteredRef.current = false;
+            lastViewportHeightRef.current = 0;
+            cancelSpringScroll();
+            clearSnapTimer();
+            userScrollingRef.current = false;
+            setUserScrollingClass(false);
+        }
+        if (!enabled) {
+            cancelSpringScroll();
+            clearSnapTimer();
+            userScrollingRef.current = false;
+            setUserScrollingClass(false);
+            return;
+        }
+        const container = containerRef.current;
+        if (container) {
+            lastViewportHeightRef.current = container.clientHeight || 0;
+            if (container.style) {
+                container.style.setProperty("--synced-viewport-height", `${container.clientHeight}px`);
+            }
+        }
+        if (userScrollingRef.current) return;
+        const behavior = hasInitialCenteredRef.current ? "smooth" : "auto";
+        if (scrollToTarget(behavior) && container && container.clientHeight > 0) {
+            hasInitialCenteredRef.current = true;
+        }
+    }, [enabled, activeKey, trackKey, positionPercent, containerRef, scrollToTarget, cancelSpringScroll, clearSnapTimer, setUserScrollingClass]);
+
+    useEffect(() => {
+        if (!enabled) return;
+        const container = containerRef.current;
+        if (!container || typeof ResizeObserver === "undefined") return;
+        const ro = new ResizeObserver(() => {
+            const nextHeight = container.clientHeight || 0;
+            const prevHeight = lastViewportHeightRef.current;
+            const viewportChanged = prevHeight > 0 && Math.abs(nextHeight - prevHeight) >= 1;
+            lastViewportHeightRef.current = nextHeight;
+
+            if (container.style) {
+                container.style.setProperty("--synced-viewport-height", `${nextHeight}px`);
+            }
+            if (!userScrollingRef.current) {
+                const target = targetRef.current;
+                const activeSpring = springStateRef.current;
+                if (!viewportChanged && hasInitialCenteredRef.current && target) {
+                    if (activeSpring) {
+                        const updatedTop = computeCenteredScrollTop(
+                            nextHeight,
+                            target.offsetTop,
+                            target.offsetHeight,
+                            positionPercent
+                        );
+                        if (Math.abs(updatedTop - activeSpring.targetTop) < 1) {
+                            return;
+                        }
+                    }
+                    scrollToTarget("smooth");
+                    return;
+                }
+                scrollToTarget("auto");
+            }
+        });
+        ro.observe(container);
+        if (contentRef?.current) {
+            ro.observe(contentRef.current);
+        }
+        return () => ro.disconnect();
+    }, [enabled, containerRef, contentRef, targetRef, positionPercent, scrollToTarget]);
+
+    useEffect(() => {
+        if (!enabled || typeof IntersectionObserver === "undefined") return;
+        const container = containerRef.current;
+        const content = contentRef?.current;
+        if (!container || !content || typeof content.querySelectorAll !== "function") return;
+        const io = new IntersectionObserver(
+            (entries) => {
+                for (const entry of entries) {
+                    const target = entry.target;
+                    if (target && target.classList) {
+                        target.classList.toggle("lyrics-line-offscreen", !entry.isIntersecting);
+                    }
+                }
+            },
+            { root: container, rootMargin: "320px 0px" }
+        );
+        const lines = content.querySelectorAll(".lyrics-lyricsContainer-LyricsLine");
+        for (let i = 0; i < lines.length; i++) {
+            io.observe(lines[i]);
+        }
+        return () => {
+            io.disconnect();
+            for (let i = 0; i < lines.length; i++) {
+                lines[i].classList?.remove("lyrics-line-offscreen");
+            }
+        };
+    }, [enabled, trackKey, lineCount, containerRef, contentRef]);
+
+    const onWheel = useCallback((event) => {
+        if (!enabled || event.ctrlKey) return;
+        event.stopPropagation();
+        pauseForUserScroll();
+    }, [enabled, pauseForUserScroll]);
+
+    const onTouchMove = useCallback(() => {
+        if (!enabled) return;
+        pauseForUserScroll();
+    }, [enabled, pauseForUserScroll]);
+
+    const onPointerDown = useCallback((event) => {
+        if (!enabled) return;
+        if (event.target === containerRef.current || event.button === 1) {
+            pauseForUserScroll();
+        }
+    }, [enabled, containerRef, pauseForUserScroll]);
+
+    return {
+        scrollHandlers: { onWheel, onTouchMove, onPointerDown },
+        resetUserScroll,
+        scrollToTarget,
+    };
+};
+
 const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, isKara, trackUri, onOpenEditor, ...props }) => {
     const lyrics = rawLyrics || [];
     const isReallySynced = lyrics.length > 0 && lyrics.some(l => l.startTime !== undefined);
@@ -277,175 +778,167 @@ const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, i
         });
     }
 
-    const [position, setPosition] = useState(0);
     const [contextMenuState, setContextMenuState] = useState(null);
     const activeLineEle = useRef();
     const lyricContainerEle = useRef();
-    const handleSyncedWheel = useCallback((event) => {
-        // Synced page is transform-driven (not scroll container).
-        // Prevent wheel from bubbling to Spotify root and scrolling the main page.
-        if (event.ctrlKey) return;
-        event.preventDefault();
-        event.stopPropagation();
-    }, []);
-
-    useTrackPosition(() => {
-        if (Spicetify.Player?.data && !Spicetify.Player.data.is_paused) {
-            const nextPos = Spicetify.Player.getProgress() + CONFIG.visual["global-delay"] + CONFIG.visual.delay;
-            if (nextPos !== position) {
-                setPosition(nextPos);
-            }
-        }
-    });
+    const lyricContentEle = useRef();
+    const positionPercent = CONFIG.visual["lyric-position"] ?? 50;
+    const linesBefore = normalizeLineWindowCount(CONFIG.visual["lines-before"], 0);
+    const linesAfter = normalizeLineWindowCount(CONFIG.visual["lines-after"], 2);
 
     const lyricWithEmptyLines = useMemo(() => buildPaddedLyrics(lyrics, 2), [lyrics]);
 
     const lyricsId = useMemo(() => lyrics[0]?.text || "no-lyrics", [lyrics]);
 
-    const activeLineIndex = useMemo(() => {
-        for (let i = lyricWithEmptyLines.length - 1; i > 0; i--) {
-            const line = lyricWithEmptyLines[i];
-            if (line && position >= (line.startTime || 0)) {
-                return i;
-            }
-        }
-        return 0;
-    }, [lyricWithEmptyLines, position]);
+    const { activeLineIndex, idleStage, isIdleExiting, idleSeekEpoch } = useDiscreteSyncedState(lyricWithEmptyLines, 1, true);
 
-    const activeLines = useMemo(() => {
-        const startIndex = Math.max(activeLineIndex - 1 - CONFIG.visual["lines-before"], 0);
-        const linesCount = CONFIG.visual["lines-before"] + CONFIG.visual["lines-after"] + 3;
-        return lyricWithEmptyLines.slice(startIndex, startIndex + linesCount);
-    }, [activeLineIndex, lyricWithEmptyLines]);
-
-    let offset = lyricContainerEle.current ? lyricContainerEle.current.clientHeight / 2 : 0;
-    if (activeLineEle.current) {
-        offset += -(activeLineEle.current.offsetTop + activeLineEle.current.clientHeight / 2);
-    }
+    const { scrollHandlers, resetUserScroll } = useAutoSnapScroller({
+        containerRef: lyricContainerEle,
+        contentRef: lyricContentEle,
+        targetRef: activeLineEle,
+        activeKey: activeLineIndex,
+        trackKey: trackUri || lyricsId,
+        lineCount: lyricWithEmptyLines.length,
+        enabled: true,
+        positionPercent,
+    });
 
     return react.createElement(
         "div",
         {
             className: "lyrics-lyricsContainer-SyncedLyricsPage",
-            ref: lyricContainerEle,
-            onWheel: handleSyncedWheel,
         },
         react.createElement(
             "div",
             {
-                className: "lyrics-lyricsContainer-SyncedLyrics",
-                style: {
-                    "--offset": `${offset}px`,
-                    "--lyric-position": CONFIG.visual["lyric-position"] ?? 50,
-                },
-                key: trackUri || lyricsId,
+                className: "lyrics-lyricsContainer-SyncedLyricsViewport",
             },
-            activeLines.map(({ text, lineNumber, startTime, originalText, text2, rawIndex }, i) => {
-                let className = "lyrics-lyricsContainer-LyricsLine";
-                const activeElementIndex = Math.min(activeLineIndex, CONFIG.visual["lines-before"] + 1);
-                let ref;
-
-                if (i === activeElementIndex) {
-                    className += " lyrics-lyricsContainer-LyricsLine-active";
-                    ref = activeLineEle;
-                }
-
-                let animationIndex;
-                if (activeLineIndex <= CONFIG.visual["lines-before"]) {
-                    animationIndex = i - activeLineIndex;
-                } else {
-                    animationIndex = i - CONFIG.visual["lines-before"] - 1;
-                }
-
-                const paddingLine = (animationIndex < 0 && -animationIndex > CONFIG.visual["lines-before"]) || animationIndex > CONFIG.visual["lines-after"];
-                if (paddingLine) {
-                    className += " lyrics-lyricsContainer-LyricsLine-paddingLine";
-                }
-                const isActive = i === activeElementIndex;
-                const { mainText, subText, subText2 } = Utils.getDisplayTexts(text, originalText, text2);
-
-                if (isActive) {
-                    ref = activeLineEle;
-                }
-
-                // Check if this is a note line - only render IdlingIndicator if ALL texts are notes
-                // This prevents duplicate indicators when display mode shows both original and translation
-                const isNote = isReallyNote(mainText) && (!subText || isReallyNote(subText)) && (!subText2 || isReallyNote(subText2));
-
-                if (isNote) {
-                    return renderIdlingIndicator({
-                        startTime,
-                        nextLineStartTime: i < activeLines.length - 1 ? activeLines[i + 1]?.startTime : undefined,
-                        position,
-                        isActive,
-                        animationIndex,
-                        isPadding: paddingLine,
-                        key: lineNumber,
-                        ref,
-                    });
-                }
-
-                let lineInterval = 4000;
-                if (i < activeLines.length - 1 && activeLines[i + 1]?.startTime && startTime) {
-                    lineInterval = activeLines[i + 1].startTime - startTime;
-                }
-                const lineDurationSec = `${Math.min(0.60, Math.max(0.20, (lineInterval * 0.08) / 1000)).toFixed(2)}s`;
-
-                return react.createElement(
+            react.createElement(
+                "div",
+                {
+                    className: "lyrics-lyricsContainer-SyncedLyrics",
+                    ref: lyricContainerEle,
+                    onWheel: scrollHandlers.onWheel,
+                    onTouchMove: scrollHandlers.onTouchMove,
+                    onPointerDown: scrollHandlers.onPointerDown,
+                    style: {
+                        "--lyric-position": positionPercent,
+                    },
+                    key: trackUri || lyricsId,
+                },
+                react.createElement("div", {
+                    className: "lyrics-lyricsContainer-SyncedSpacer lyrics-lyricsContainer-SyncedSpacer-top",
+                    "aria-hidden": "true",
+                }),
+                react.createElement(
                     "div",
                     {
-                        className,
-                        style: {
-                            cursor: "pointer",
-                            "--position-index": animationIndex,
-                            "--animation-index": (animationIndex < 0 ? 0 : animationIndex) + 1,
-                            "--blur-index": Math.abs(animationIndex),
-                            "--line-transition-duration": lineDurationSec,
-                        },
-                        dir: "auto",
-                        ref,
-                        key: lineNumber,
-                        onClick: (event) => {
-                            if (startTime) {
-                                Spicetify.Player.seek(startTime);
-                            }
-                        },
-                        onContextMenu: createLineContextHandler(setContextMenuState, lyrics, rawIndex, subText),
+                        className: "lyrics-lyricsContainer-SyncedContent",
+                        ref: lyricContentEle,
                     },
-                    react.createElement(
-                        "p",
-                        {
-                            // For Furigana/Hiragana HTML strings
-                            ...(typeof mainText === "string" && !isKara ? { dangerouslySetInnerHTML: { __html: Utils.rubyTextToHTML(mainText) } } : {}),
-                        },
-                        !isKara ? (typeof mainText === "string" ? null : mainText) : react.createElement(KaraokeLine, { text: mainText, startTime, position, isActive: i === activeElementIndex })
-                    ),
-                    (() => {
-                        if (!subText) return null;
-                        const props = {
-                            className: "lyrics-lyricsContainer-LyricsLine-sub",
-                            style: { "--sub-lyric-color": CONFIG.visual["inactive-color"] },
-                        };
-                        if (typeof subText === "string") {
-                            props.dangerouslySetInnerHTML = { __html: Utils.rubyTextToHTML(subText) };
-                            return react.createElement("p", props);
+                    lyricWithEmptyLines.map(({ text, lineNumber, startTime, originalText, text2, rawIndex, isIntro }, i) => {
+                        const isActive = i === activeLineIndex;
+                        if (isEmptySpacerLine({ text, rawIndex, isIntro })) {
+                            return react.createElement("div", {
+                                key: `spacer-${i}`,
+                                ref: isActive ? activeLineEle : undefined,
+                                className: "lyrics-lyricsContainer-LyricsSpacerLine",
+                                "aria-hidden": "true",
+                            });
                         }
-                        return react.createElement("p", props, subText);
-                    })(),
-                    (() => {
-                        if (!subText2) return null;
-                        const props2 = {
-                            className: "lyrics-lyricsContainer-LyricsLine-sub",
-                            style: { "--sub-lyric-color": CONFIG.visual["inactive-color"] },
-                        };
-                        if (typeof subText2 === "string") {
-                            props2.dangerouslySetInnerHTML = { __html: Utils.rubyTextToHTML(subText2) };
-                            return react.createElement("p", props2);
+                        let className = "lyrics-lyricsContainer-LyricsLine";
+                        let ref;
+
+                        if (isActive) {
+                            className += " lyrics-lyricsContainer-LyricsLine-active";
+                            ref = activeLineEle;
                         }
-                        return react.createElement("p", props2, subText2);
-                    })()
-                );
-            })
+
+                        const animationIndex = i - activeLineIndex;
+                        const isOutsideWindow = isLineOutsideWindow(animationIndex, linesBefore, linesAfter);
+                        if (isOutsideWindow) {
+                            className += " lyrics-lyricsContainer-LyricsLine-paddingLine";
+                        }
+                        const { mainText, subText, subText2 } = Utils.getDisplayTexts(text, originalText, text2);
+
+                        // Check if this is a note line - only render IdlingIndicator if ALL texts are notes
+                        // This prevents duplicate indicators when display mode shows both original and translation
+                        const isNote = isRenderableNoteTexts(mainText, subText, subText2);
+
+                        if (isNote) {
+                            return renderIdlingIndicator({
+                                startTime,
+                                nextLineStartTime: i < lyricWithEmptyLines.length - 1 ? lyricWithEmptyLines[i + 1]?.startTime : undefined,
+                                isActive,
+                                idleStage,
+                                isIdleExiting,
+                                idleSeekEpoch,
+                                animationIndex,
+                                isPadding: isOutsideWindow,
+                                key: lineNumber ?? i,
+                                ref,
+                            });
+                        }
+
+                        return react.createElement(
+                            "div",
+                            {
+                                className,
+                                style: {
+                                    cursor: "pointer",
+                                    "--blur-index": getBlurTier(animationIndex),
+                                },
+                                dir: "auto",
+                                ref,
+                                key: lineNumber ?? i,
+                                onClick: () => {
+                                    if (startTime) {
+                                        resetUserScroll("smooth");
+                                        Spicetify.Player.seek(startTime);
+                                    }
+                                },
+                                onContextMenu: createLineContextHandler(setContextMenuState, lyrics, rawIndex, subText),
+                            },
+                            react.createElement(
+                                "p",
+                                {
+                                    // For Furigana/Hiragana HTML strings
+                                    ...(typeof mainText === "string" && !isKara ? { dangerouslySetInnerHTML: { __html: Utils.rubyTextToHTML(mainText) } } : {}),
+                                },
+                                !isKara ? (typeof mainText === "string" ? null : mainText) : react.createElement(KaraokeLine, { text: mainText, startTime, isActive })
+                            ),
+                            (() => {
+                                if (!subText) return null;
+                                const subProps = {
+                                    className: "lyrics-lyricsContainer-LyricsLine-sub",
+                                    style: { "--sub-lyric-color": CONFIG.visual["inactive-color"] },
+                                };
+                                if (typeof subText === "string") {
+                                    subProps.dangerouslySetInnerHTML = { __html: Utils.rubyTextToHTML(subText) };
+                                    return react.createElement("p", subProps);
+                                }
+                                return react.createElement("p", subProps, subText);
+                            })(),
+                            (() => {
+                                if (!subText2) return null;
+                                const subProps2 = {
+                                    className: "lyrics-lyricsContainer-LyricsLine-sub",
+                                    style: { "--sub-lyric-color": CONFIG.visual["inactive-color"] },
+                                };
+                                if (typeof subText2 === "string") {
+                                    subProps2.dangerouslySetInnerHTML = { __html: Utils.rubyTextToHTML(subText2) };
+                                    return react.createElement("p", subProps2);
+                                }
+                                return react.createElement("p", subProps2, subText2);
+                            })()
+                        );
+                    })
+                ),
+                react.createElement("div", {
+                    className: "lyrics-lyricsContainer-SyncedSpacer lyrics-lyricsContainer-SyncedSpacer-bottom",
+                    "aria-hidden": "true",
+                })
+            )
         ),
         react.createElement(CreditFooter, {
             provider,
@@ -457,161 +950,157 @@ const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, i
 
 const SyncedExpandedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, isKara, trackUri, onOpenEditor }) => {
     const lyrics = rawLyrics || [];
-    const [position, setPosition] = useState(0);
     const [contextMenuState, setContextMenuState] = useState(null);
     const activeLineRef = useRef(null);
     const pageRef = useRef(null);
-
-    useTrackPosition(() => {
-        if (Spicetify.Player?.data && !Spicetify.Player.data.is_paused) {
-            const nextPos = Spicetify.Player.getProgress() + CONFIG.visual["global-delay"] + CONFIG.visual.delay;
-            if (nextPos !== position) {
-                setPosition(nextPos);
-            }
-        }
-    });
+    const contentRef = useRef(null);
 
     const padded = useMemo(() => buildPaddedLyrics(lyrics, 1), [lyrics]);
 
-    const intialScroll = useMemo(() => [false], [lyrics]);
-
     const lyricsId = useMemo(() => lyrics[0]?.text || "no-lyrics", [lyrics]);
-
-    // Optimize active line calculation with memoization
-    const activeLineIndex = useMemo(() => {
-        for (let i = padded.length - 1; i >= 0; i--) {
-            const line = padded[i];
-            if (line && position >= (line.startTime || 0)) {
-                return i;
-            }
-        }
-        return 0;
-    }, [padded, position]);
 
     const isReallySynced = useMemo(() => lyrics.length > 0 && lyrics.some(l => l.startTime !== undefined), [lyrics]);
 
-    useEffect(() => {
-        if (isReallySynced && activeLineRef.current && (!intialScroll[0] || isInViewport(activeLineRef.current))) {
-            activeLineRef.current.scrollIntoView({
-                behavior: "smooth",
-                block: "center",
-                inline: "nearest",
-            });
-            intialScroll[0] = true;
-        }
-    }, [activeLineRef.current, isReallySynced]);
+    const positionPercent = CONFIG.visual["lyric-position"] ?? 50;
+
+    const { activeLineIndex, idleStage, isIdleExiting, idleSeekEpoch } = useDiscreteSyncedState(padded, 0, isReallySynced);
+
+    const { scrollHandlers, resetUserScroll } = useAutoSnapScroller({
+        containerRef: pageRef,
+        contentRef,
+        targetRef: activeLineRef,
+        activeKey: activeLineIndex,
+        trackKey: trackUri || lyricsId,
+        lineCount: padded.length,
+        enabled: isReallySynced,
+        positionPercent,
+    });
 
     return react.createElement(
         "div",
         {
-            className: "lyrics-lyricsContainer-UnsyncedLyricsPage",
+            className: `lyrics-lyricsContainer-UnsyncedLyricsPage${isReallySynced ? " is-synced" : ""}`,
             key: trackUri || lyricsId,
             ref: pageRef,
+            onWheel: scrollHandlers.onWheel,
+            onTouchMove: scrollHandlers.onTouchMove,
+            onPointerDown: scrollHandlers.onPointerDown,
+            style: isReallySynced ? { "--lyric-position": positionPercent } : undefined,
         },
-        react.createElement("p", {
-            className: "lyrics-lyricsContainer-LyricsUnsyncedPadding",
-        }),
-        padded.map(({ text, startTime, originalText, text2, rawIndex }, i) => {
-            const isActive = !isReallySynced || i === activeLineIndex;
-            const { mainText, subText, subText2 } = Utils.getDisplayTexts(text, originalText, text2);
+        isReallySynced
+            ? react.createElement("div", {
+                  className: "lyrics-lyricsContainer-SyncedSpacer lyrics-lyricsContainer-SyncedSpacer-top",
+                  "aria-hidden": "true",
+              })
+            : react.createElement("p", {
+                  className: "lyrics-lyricsContainer-LyricsUnsyncedPadding",
+              }),
+        react.createElement(
+            "div",
+            {
+                className: "lyrics-lyricsContainer-SyncedContent",
+                ref: contentRef,
+            },
+            padded.map(({ text, startTime, originalText, text2, rawIndex, isIntro }, i) => {
+                const isActive = !isReallySynced || i === activeLineIndex;
+                if (isEmptySpacerLine({ text, rawIndex, isIntro })) {
+                    return react.createElement("div", {
+                        key: `spacer-${i}`,
+                        ref: isReallySynced && isActive ? activeLineRef : undefined,
+                        className: "lyrics-lyricsContainer-LyricsSpacerLine",
+                        "aria-hidden": "true",
+                    });
+                }
 
-            let ref;
-            if (isReallySynced && isActive) {
-                ref = activeLineRef;
-            }
+                const { mainText, subText, subText2 } = Utils.getDisplayTexts(text, originalText, text2);
 
-            let animationIndex;
-            if (activeLineIndex <= CONFIG.visual["lines-before"]) {
-                animationIndex = i - activeLineIndex;
-            } else {
-                animationIndex = i - CONFIG.visual["lines-before"] - 1;
-            }
+                let ref;
+                if (isReallySynced && isActive) {
+                    ref = activeLineRef;
+                }
 
-            let className = "lyrics-lyricsContainer-LyricsLine";
-            if (isActive) {
-                className += " lyrics-lyricsContainer-LyricsLine-active";
-            }
+                const animationIndex = i - activeLineIndex;
 
-            const paddingLine = (animationIndex < 0 && -animationIndex > CONFIG.visual["lines-before"]) || animationIndex > CONFIG.visual["lines-after"];
-            if (paddingLine) {
-                className += " lyrics-lyricsContainer-LyricsLine-paddingLine";
-            }
+                let className = "lyrics-lyricsContainer-LyricsLine";
+                if (isActive) {
+                    className += " lyrics-lyricsContainer-LyricsLine-active";
+                }
 
-            // Check if this is a note line - only render IdlingIndicator if ALL texts are notes
-            // This prevents duplicate indicators when display mode shows both original and translation
-            const isNote = isReallyNote(mainText) && (!subText || isReallyNote(subText)) && (!subText2 || isReallyNote(subText2));
+                // Check if this is a note line - only render IdlingIndicator if ALL texts are notes
+                // This prevents duplicate indicators when display mode shows both original and translation
+                const isNote = isRenderableNoteTexts(mainText, subText, subText2);
 
-            if (isNote) {
-                return renderIdlingIndicator({
-                    startTime,
-                    nextLineStartTime: i < padded.length - 1 ? padded[i + 1]?.startTime : undefined,
-                    position,
-                    isActive,
-                    animationIndex,
-                    isPadding: paddingLine,
-                    key: i,
-                    ref,
-                });
-            }
+                if (isNote) {
+                    return renderIdlingIndicator({
+                        startTime,
+                        nextLineStartTime: i < padded.length - 1 ? padded[i + 1]?.startTime : undefined,
+                        isActive: isReallySynced && isActive,
+                        idleStage,
+                        isIdleExiting,
+                        idleSeekEpoch,
+                        animationIndex,
+                        isPadding: false,
+                        key: i,
+                        ref,
+                    });
+                }
 
-            let lineInterval = 4000;
-            if (i < padded.length - 1 && padded[i + 1]?.startTime && startTime) {
-                lineInterval = padded[i + 1].startTime - startTime;
-            }
-            const lineDurationSec = `${Math.min(0.60, Math.max(0.20, (lineInterval * 0.08) / 1000)).toFixed(2)}s`;
-
-            return react.createElement(
-                "div",
-                {
-                    className,
-                    style: {
-                        cursor: "pointer",
-                        "--position-index": animationIndex,
-                        "--animation-index": (animationIndex < 0 ? 0 : animationIndex) + 1,
-                        "--blur-index": Math.abs(animationIndex),
-                        "--line-transition-duration": lineDurationSec,
-                    },
-                    dir: "auto",
-                    ref,
-                    key: i,
-                    onClick: (event) => {
-                        if (startTime) {
-                            Spicetify.Player.seek(startTime);
-                        }
-                    },
-                    onContextMenu: createLineContextHandler(setContextMenuState, lyrics, rawIndex, subText),
-                },
-                react.createElement(
-                    "p",
+                return react.createElement(
+                    "div",
                     {
-                        // For Furigana/Hiragana HTML strings
-                        ...(typeof mainText === "string" && !isKara ? { dangerouslySetInnerHTML: { __html: Utils.rubyTextToHTML(mainText) } } : {}),
+                        className,
+                        style: {
+                            cursor: isReallySynced && startTime ? "pointer" : "default",
+                            "--blur-index": getBlurTier(animationIndex),
+                        },
+                        dir: "auto",
+                        ref,
+                        key: i,
+                        onClick: () => {
+                            if (isReallySynced && startTime) {
+                                resetUserScroll("smooth");
+                                Spicetify.Player.seek(startTime);
+                            }
+                        },
+                        onContextMenu: createLineContextHandler(setContextMenuState, lyrics, rawIndex, subText),
                     },
-                    !isKara ? (typeof mainText === "string" ? null : mainText) : react.createElement(KaraokeLine, { text: mainText, startTime, position, isActive })
-                ),
-                subText && react.createElement("p", {
-                    className: "lyrics-lyricsContainer-LyricsLine-sub",
-                    style: {
-                        "--sub-lyric-color": CONFIG.visual["inactive-color"],
-                    },
-                    dangerouslySetInnerHTML: {
-                        __html: Utils.rubyTextToHTML(subText),
-                    },
-                }),
-                subText2 && react.createElement("p", {
-                    className: "lyrics-lyricsContainer-LyricsLine-sub",
-                    style: {
-                        "--sub-lyric-color": CONFIG.visual["inactive-color"],
-                    },
-                    dangerouslySetInnerHTML: {
-                        __html: Utils.rubyTextToHTML(subText2),
-                    },
-                })
-            );
-        }),
-        react.createElement("p", {
-            className: "lyrics-lyricsContainer-LyricsUnsyncedPadding",
-        }),
+                    react.createElement(
+                        "p",
+                        {
+                            // For Furigana/Hiragana HTML strings
+                            ...(typeof mainText === "string" && !isKara ? { dangerouslySetInnerHTML: { __html: Utils.rubyTextToHTML(mainText) } } : {}),
+                        },
+                        !isKara ? (typeof mainText === "string" ? null : mainText) : react.createElement(KaraokeLine, { text: mainText, startTime, isActive })
+                    ),
+                    subText && react.createElement("p", {
+                        className: "lyrics-lyricsContainer-LyricsLine-sub",
+                        style: {
+                            "--sub-lyric-color": CONFIG.visual["inactive-color"],
+                        },
+                        dangerouslySetInnerHTML: {
+                            __html: Utils.rubyTextToHTML(subText),
+                        },
+                    }),
+                    subText2 && react.createElement("p", {
+                        className: "lyrics-lyricsContainer-LyricsLine-sub",
+                        style: {
+                            "--sub-lyric-color": CONFIG.visual["inactive-color"],
+                        },
+                        dangerouslySetInnerHTML: {
+                            __html: Utils.rubyTextToHTML(subText2),
+                        },
+                    })
+                );
+            })
+        ),
+        isReallySynced
+            ? react.createElement("div", {
+                  className: "lyrics-lyricsContainer-SyncedSpacer lyrics-lyricsContainer-SyncedSpacer-bottom",
+                  "aria-hidden": "true",
+              })
+            : react.createElement("p", {
+                  className: "lyrics-lyricsContainer-LyricsUnsyncedPadding",
+              }),
         react.createElement(CreditFooter, {
             provider,
             copyright,
