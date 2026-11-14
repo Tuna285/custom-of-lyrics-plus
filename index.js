@@ -1659,6 +1659,7 @@ class LyricsContainer extends react.Component {
 					lyrics: this.state.currentLyrics || this.state.karaoke,
 					provider: this.state.provider,
 					copyright: this.state.copyright,
+					tempoBpm: this.state.tempoBpm,
 					reRenderLyricsPage: this.reRenderLyricsPage,
 					onOpenEditor: (idx) => this.openLyricsEditor(idx),
 				});
@@ -1669,6 +1670,7 @@ class LyricsContainer extends react.Component {
 					lyrics: this.state.currentLyrics,
 					provider: this.state.provider,
 					copyright: this.state.copyright,
+					tempoBpm: this.state.tempoBpm,
 					reRenderLyricsPage: this.reRenderLyricsPage,
 					onOpenEditor: (idx) => this.openLyricsEditor(idx),
 				});

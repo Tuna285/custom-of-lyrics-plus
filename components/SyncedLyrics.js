@@ -822,7 +822,36 @@ const renderLyricsSubLine = (content) => {
     return react.createElement("p", props, content);
 };
 
-const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, isKara, trackUri, onOpenEditor, ...props }) => {
+const resolveEffectiveTempoBpm = (tempoBpm, lyrics) => {
+    const direct = Number(tempoBpm);
+    if (Number.isFinite(direct) && direct > 0) return direct;
+    if (!Array.isArray(lyrics) || lyrics.length === 0) return null;
+
+    let totalWordMs = 0;
+    let wordCount = 0;
+    const limit = Math.min(lyrics.length, 40);
+    for (let i = 0; i < limit; i++) {
+        const rawWords = lyrics[i]?.words;
+        if (!Array.isArray(rawWords) || rawWords.length < 2) continue;
+        for (let j = 0; j < rawWords.length; j++) {
+            const w = rawWords[j];
+            if (!w || typeof w.word !== "string" || !/\S/.test(w.word)) continue;
+            const dur =
+                Number.isFinite(Number(w.endTime)) && Number.isFinite(Number(w.startTime))
+                    ? Number(w.endTime) - Number(w.startTime)
+                    : Number(w.time);
+            if (Number.isFinite(dur) && dur >= 90 && dur <= 1400) {
+                totalWordMs += dur;
+                wordCount++;
+            }
+        }
+    }
+    if (wordCount < 6) return null;
+    const avgMs = totalWordMs / wordCount;
+    return Math.round(Math.max(65, Math.min(145, 40000 / avgMs)));
+};
+
+const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, isKara, trackUri, tempoBpm, onOpenEditor, ...props }) => {
     const lyrics = rawLyrics || [];
     const isReallySynced = lyrics.length > 0 && lyrics.some(l => l.startTime !== undefined);
     if (!isReallySynced && lyrics.length > 0) {
@@ -832,6 +861,7 @@ const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, i
             copyright,
             isKara,
             trackUri,
+            tempoBpm,
             onOpenEditor,
             ...props
         });
@@ -844,6 +874,7 @@ const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, i
     const positionPercent = CONFIG.visual["lyric-position"] ?? 50;
     const linesBefore = normalizeLineWindowCount(CONFIG.visual["lines-before"], 0);
     const linesAfter = normalizeLineWindowCount(CONFIG.visual["lines-after"], 2);
+    const effectiveTempoBpm = useMemo(() => resolveEffectiveTempoBpm(tempoBpm, lyrics), [tempoBpm, lyrics]);
 
     const lyricWithEmptyLines = useMemo(() => buildPaddedLyrics(lyrics, 2), [lyrics]);
 
@@ -982,6 +1013,7 @@ const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, i
                                               startTime,
                                               endTime,
                                               nextLineStartTime: getNextTimedLineStart(lyricWithEmptyLines, i),
+                                              tempoBpm: effectiveTempoBpm,
                                               isActive,
                                           })
                                 );
@@ -1005,12 +1037,13 @@ const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, i
     );
 });
 
-const SyncedExpandedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, isKara, trackUri, onOpenEditor }) => {
+const SyncedExpandedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, isKara, trackUri, tempoBpm, onOpenEditor }) => {
     const lyrics = rawLyrics || [];
     const [contextMenuState, setContextMenuState] = useState(null);
     const activeLineRef = useRef(null);
     const pageRef = useRef(null);
     const contentRef = useRef(null);
+    const effectiveTempoBpm = useMemo(() => resolveEffectiveTempoBpm(tempoBpm, lyrics), [tempoBpm, lyrics]);
 
     const padded = useMemo(() => buildPaddedLyrics(lyrics, 1), [lyrics]);
 
@@ -1145,6 +1178,7 @@ const SyncedExpandedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copy
                                       startTime,
                                       endTime,
                                       nextLineStartTime: getNextTimedLineStart(padded, i),
+                                      tempoBpm: effectiveTempoBpm,
                                       isActive,
                                   })
                         );
