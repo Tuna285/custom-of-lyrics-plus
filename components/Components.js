@@ -645,11 +645,11 @@ const resolveKaraokeDisplayTokens = (tokens, textProp, lineStartTime = 0, lineEn
 };
 
 const KARAOKE_LINE_RELEASE_MS = 340;
-const KARAOKE_PEAK_LIFT_EM = -0.072;
+const KARAOKE_PEAK_LIFT_EM = -0.10;
 const KARAOKE_RISE_MIN_MS = 95;
 const KARAOKE_RISE_MAX_MS = 185;
-const KARAOKE_FALL_MIN_MS = 320;
-const KARAOKE_FALL_MAX_MS = 460;
+const KARAOKE_FALL_MIN_MS = 400;
+const KARAOKE_FALL_MAX_MS = 540;
 
 const countVisibleGlyphs = (str) => Array.from(String(str || "").replace(/\s+/g, "")).length || 1;
 
@@ -748,9 +748,9 @@ const computeWordState = (
         const riseMs = gDur <= 220
             ? Math.max(80, gDur * 0.45)
             : Math.min(KARAOKE_RISE_MAX_MS, Math.max(KARAOKE_RISE_MIN_MS, gDur * 0.28));
-        const fallLeadMs = Math.min(70, Math.round(gDur * 0.08));
+        const fallLeadMs = Math.min(75, Math.round(gDur * 0.08));
         const fallStartMs = Math.max(riseMs, gDur - fallLeadMs);
-        const fallMs = Math.min(KARAOKE_FALL_MAX_MS, Math.max(KARAOKE_FALL_MIN_MS, Math.round(300 + gDur * 0.12)));
+        const fallMs = Math.min(KARAOKE_FALL_MAX_MS, Math.max(KARAOKE_FALL_MIN_MS, Math.round(370 + gDur * 0.14)));
 
         if (gElapsed < riseMs) {
             const u = gElapsed / riseMs;
@@ -762,9 +762,11 @@ const computeWordState = (
         } else if (gElapsed < fallStartMs + fallMs) {
             const s = (gElapsed - fallStartMs) / fallMs;
             const startFraction = fallStartMs > riseMs ? 0.94 : 1.0;
-            const w = s * s * (3 - 2 * s);
-            const bounce = Math.pow(1 - w, 1.35) * Math.cos(1.35 * Math.PI * Math.pow(s, 1.05));
-            rawLift = KARAOKE_PEAK_LIFT_EM * startFraction * bounce;
+            const springAlpha = 1.9;
+            const springOmega = 2.35 * Math.PI;
+            const rawSpring = Math.exp(-springAlpha * s) * (Math.cos(springOmega * s) + (springAlpha / springOmega) * Math.sin(springOmega * s));
+            const tailFade = s > 0.78 ? Math.pow(Math.cos(((s - 0.78) / 0.22) * Math.PI * 0.5), 2) : 1;
+            rawLift = KARAOKE_PEAK_LIFT_EM * startFraction * rawSpring * tailFade;
         }
     }
 
@@ -784,10 +786,10 @@ const computeWordState = (
 };
 
 const getTokenLiftScale = (token, glyphCount) => {
-    if (token.isFallbackWord) return 0.64;
-    let scale = token.isEstimated ? 0.78 : 1;
+    if (token.isFallbackWord) return 0.72;
+    let scale = token.isEstimated ? 0.82 : 1;
     if (glyphCount > 7) {
-        const lenAtten = Math.max(0.72, 1 - (glyphCount - 7) * 0.03);
+        const lenAtten = Math.max(0.75, 1 - (glyphCount - 7) * 0.03);
         scale = Math.min(scale, lenAtten);
     }
     return scale;
