@@ -735,13 +735,30 @@ const extendKaraokeFinalWord = (tokens, lineEndTime, nextLineStartTime) => {
 
     if (extendedEnd <= rawEnd) return tokens;
 
-    const out = tokens.slice();
-    out[lastIdx] = {
-        ...last,
-        wordEnd: extendedEnd,
-        duration: Math.max(0, extendedEnd - last.wordStart),
-    };
-    return out;
+    const targetGroupStart = Number.isFinite(last.groupStart) ? last.groupStart : last.wordStart;
+    const targetGroupEnd = Number.isFinite(last.groupEnd) ? last.groupEnd : rawEnd;
+    const hasGroupStart = Number.isFinite(last.groupStart);
+    const hasGroupEnd = Number.isFinite(last.groupEnd);
+
+    return tokens.map((tok, idx) => {
+        const isLast = idx === lastIdx;
+        const inLastGroup = isLast || (hasGroupStart && tok.groupStart === targetGroupStart && tok.groupEnd === targetGroupEnd);
+        const pointsToLastGroup = tok.nextGroupStart === targetGroupStart && tok.nextGroupEnd === targetGroupEnd;
+        if (!isLast && !inLastGroup && !pointsToLastGroup) return tok;
+
+        const nextTok = { ...tok };
+        if (isLast) {
+            nextTok.wordEnd = extendedEnd;
+            nextTok.duration = Math.max(0, extendedEnd - tok.wordStart);
+        }
+        if (inLastGroup && (isLast || hasGroupEnd)) {
+            nextTok.groupEnd = extendedEnd;
+        }
+        if (pointsToLastGroup) {
+            nextTok.nextGroupEnd = extendedEnd;
+        }
+        return nextTok;
+    });
 };
 
 const computeLineRelease = (pos, tokens, nextLineStartTime) => {
@@ -823,7 +840,7 @@ const computeWordState = (
         const singSustainDur = singEndMs - riseMs;
         const totalSustainDur = Math.max(singSustainDur, fallStartMs - riseMs);
         const wavePeriodMs = 60000 / clampedBpm;
-        const useSustainWave = singSustainDur >= Math.max(280, Math.round(wavePeriodMs * 0.45));
+        const useSustainWave = singSustainDur >= Math.max(480, Math.round(wavePeriodMs * 0.85));
 
         if (gElapsed < riseMs) {
             const u = gElapsed / riseMs;
@@ -834,7 +851,7 @@ const computeWordState = (
                 if (gElapsed < singEndMs) {
                     const v = (gElapsed - riseMs) / singSustainDur;
                     const cycles = Math.max(1, Math.round(singSustainDur / wavePeriodMs));
-                    const amp = 0.48 * Math.min(1, singSustainDur / (wavePeriodMs * 0.85));
+                    const amp = 0.44 * Math.min(1, singSustainDur / (wavePeriodMs * 1.1));
                     const wave = 0.5 * (1 - Math.cos(2 * Math.PI * cycles * v));
                     rawLift = KARAOKE_PEAK_LIFT_EM * (1 - amp * wave);
                 } else {
