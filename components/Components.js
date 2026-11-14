@@ -754,7 +754,9 @@ const computeWordState = (
 
     let rawLift = 0;
     if (gElapsed >= 0) {
-        const tempoScale = getKaraokeTempoScale(tempoBpm);
+        const safeBpm = Number.isFinite(Number(tempoBpm)) && Number(tempoBpm) > 0 ? Number(tempoBpm) : KARAOKE_DEFAULT_BPM;
+        const clampedBpm = Math.max(60, Math.min(155, safeBpm));
+        const tempoScale = getKaraokeTempoScale(clampedBpm);
         const riseMin = Math.round(KARAOKE_RISE_MIN_MS * tempoScale);
         const riseMax = Math.round(KARAOKE_RISE_MAX_MS * tempoScale);
         const riseMs = gDur <= 220
@@ -766,17 +768,28 @@ const computeWordState = (
         const fallMax = Math.round(KARAOKE_FALL_MAX_MS * tempoScale);
         const fallMs = Math.min(fallMax, Math.max(fallMin, Math.round((460 + gDur * 0.14) * tempoScale)));
 
+        const sustainDur = fallStartMs - riseMs;
+        const wavePeriodMs = 60000 / clampedBpm;
+        const useSustainWave = sustainDur >= Math.max(280, Math.round(wavePeriodMs * 0.45));
+
         if (gElapsed < riseMs) {
             const u = gElapsed / riseMs;
             const liftCurve = 0.5 * (1 - Math.cos(Math.PI * Math.pow(u, 0.85)));
             rawLift = KARAOKE_PEAK_LIFT_EM * liftCurve;
         } else if (gElapsed < fallStartMs) {
-            const v = (gElapsed - riseMs) / (fallStartMs - riseMs);
-            const sustain = 1 - 0.06 * 0.5 * (1 - Math.cos(Math.PI * v));
-            rawLift = KARAOKE_PEAK_LIFT_EM * sustain;
+            const v = (gElapsed - riseMs) / sustainDur;
+            if (useSustainWave) {
+                const cycles = Math.max(1, Math.round(sustainDur / wavePeriodMs));
+                const amp = 0.48 * Math.min(1, sustainDur / (wavePeriodMs * 0.85));
+                const wave = 0.5 * (1 - Math.cos(2 * Math.PI * cycles * v));
+                rawLift = KARAOKE_PEAK_LIFT_EM * (1 - amp * wave);
+            } else {
+                const sustain = 1 - 0.06 * 0.5 * (1 - Math.cos(Math.PI * v));
+                rawLift = KARAOKE_PEAK_LIFT_EM * sustain;
+            }
         } else if (gElapsed < fallStartMs + fallMs) {
             const s = (gElapsed - fallStartMs) / fallMs;
-            const startFraction = fallStartMs > riseMs ? 0.94 : 1.0;
+            const startFraction = useSustainWave ? 1.0 : (sustainDur > 0 ? 0.94 : 1.0);
             const springAlpha = 1.95;
             const springOmega = 2.25 * Math.PI;
             const rawSpring = Math.exp(-springAlpha * s) * (Math.cos(springOmega * s) + (springAlpha / springOmega) * Math.sin(springOmega * s));
