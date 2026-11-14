@@ -375,6 +375,41 @@ const subdivideSimultaneousTokens = (tokens) => {
     return out;
 };
 
+const attachNextGroupTiming = (tokens) => {
+    if (!Array.isArray(tokens) || tokens.length === 0) return tokens;
+    let needsUpdate = false;
+    for (let i = 0; i < tokens.length; i++) {
+        const tok = tokens[i];
+        if (tok && /\S/.test(tok.word || "") && !Object.prototype.hasOwnProperty.call(tok, "nextGroupStart")) {
+            needsUpdate = true;
+            break;
+        }
+    }
+    if (!needsUpdate) return tokens;
+
+    let activeGroup = null;
+    let nextDistinct = null;
+    const out = new Array(tokens.length);
+
+    for (let i = tokens.length - 1; i >= 0; i--) {
+        const tok = tokens[i];
+        if (!tok || !/\S/.test(tok.word || "")) {
+            out[i] = tok;
+            continue;
+        }
+        const gStart = Number.isFinite(tok.groupStart) ? tok.groupStart : tok.wordStart;
+        const gEnd = Number.isFinite(tok.groupEnd) ? tok.groupEnd : tok.wordEnd;
+        if (!activeGroup || gStart !== activeGroup.start || gEnd !== activeGroup.end) {
+            nextDistinct = activeGroup;
+            activeGroup = { start: gStart, end: gEnd };
+        }
+        out[i] = nextDistinct
+            ? { ...tok, groupStart: gStart, groupEnd: gEnd, nextGroupStart: nextDistinct.start, nextGroupEnd: nextDistinct.end }
+            : { ...tok, groupStart: gStart, groupEnd: gEnd, nextGroupStart: null, nextGroupEnd: null };
+    }
+    return out;
+};
+
 const annotateWordGroups = (tokens) => {
     if (!Array.isArray(tokens) || tokens.length === 0) return tokens;
     const out = tokens.map((t) => ({ ...t, groupStart: t.wordStart, groupEnd: t.wordEnd }));
@@ -404,7 +439,7 @@ const annotateWordGroups = (tokens) => {
         }
         i = j + 1;
     }
-    return out;
+    return attachNextGroupTiming(out);
 };
 
 const normalizeKaraokeWords = (rawWords, textProp, lineStartTime = 0, lineEndTime) => {
@@ -652,11 +687,20 @@ const KARAOKE_RISE_MAX_MS = 230;
 const KARAOKE_FALL_MIN_MS = 500;
 const KARAOKE_FALL_MAX_MS = 640;
 
-const getKaraokeTempoScale = (tempoBpm) => {
+const clampKaraokeBpm = (tempoBpm) => {
     const bpm = Number(tempoBpm);
     const safeBpm = Number.isFinite(bpm) && bpm > 0 ? bpm : KARAOKE_DEFAULT_BPM;
-    const clampedBpm = Math.max(60, Math.min(155, safeBpm));
-    return Math.max(0.76, Math.min(1.65, 108 / clampedBpm));
+    return Math.max(60, Math.min(155, safeBpm));
+};
+
+const getKaraokeTempoScale = (tempoBpm) => Math.max(0.76, Math.min(1.65, 108 / clampKaraokeBpm(tempoBpm)));
+
+const computeKaraokeRiseMs = (durMs, tempoScale) => {
+    const riseMin = Math.round(KARAOKE_RISE_MIN_MS * tempoScale);
+    const riseMax = Math.round(KARAOKE_RISE_MAX_MS * tempoScale);
+    return durMs <= 220
+        ? Math.max(Math.round(105 * tempoScale), Math.min(riseMax, durMs * 0.5))
+        : Math.min(riseMax, Math.max(riseMin, durMs * 0.34));
 };
 
 const countVisibleGlyphs = (str) => Array.from(String(str || "").replace(/\s+/g, "")).length || 1;
@@ -727,7 +771,9 @@ const computeWordState = (
     groupStart = wordStart,
     groupEnd = wordEnd,
     liftScale = 1,
-    tempoBpm = KARAOKE_DEFAULT_BPM
+    tempoBpm = KARAOKE_DEFAULT_BPM,
+    nextGroupStart = null,
+    nextGroupEnd = null
 ) => {
     const dur = wordEnd - wordStart;
     let progress;
@@ -754,42 +800,54 @@ const computeWordState = (
 
     let rawLift = 0;
     if (gElapsed >= 0) {
-        const safeBpm = Number.isFinite(Number(tempoBpm)) && Number(tempoBpm) > 0 ? Number(tempoBpm) : KARAOKE_DEFAULT_BPM;
-        const clampedBpm = Math.max(60, Math.min(155, safeBpm));
+        const clampedBpm = clampKaraokeBpm(tempoBpm);
         const tempoScale = getKaraokeTempoScale(clampedBpm);
-        const riseMin = Math.round(KARAOKE_RISE_MIN_MS * tempoScale);
-        const riseMax = Math.round(KARAOKE_RISE_MAX_MS * tempoScale);
-        const riseMs = gDur <= 220
-            ? Math.max(Math.round(105 * tempoScale), Math.min(riseMax, gDur * 0.5))
-            : Math.min(riseMax, Math.max(riseMin, gDur * 0.34));
-        const fallLeadMs = Math.min(95, Math.round(gDur * 0.08));
-        const fallStartMs = Math.max(riseMs, gDur - fallLeadMs);
+        const riseMs = computeKaraokeRiseMs(gDur, tempoScale);
+        // Hold peak until the following visible word/group reaches its peak (Method B overlapping handoff),
+        // dropping cleanly right at gDur on final words or across wide mid-line rests.
+        let fallStartMs = Math.max(riseMs, gDur);
+        if (Number.isFinite(nextGroupStart) && Number.isFinite(nextGroupEnd)) {
+            const gapToNext = nextGroupStart - gEnd;
+            const maxHandoffGapMs = Math.round(280 * tempoScale);
+            if (gapToNext <= maxHandoffGapMs) {
+                const nextDur = Math.max(0, nextGroupEnd - nextGroupStart);
+                const nextRiseMs = computeKaraokeRiseMs(nextDur, tempoScale);
+                fallStartMs = Math.max(fallStartMs, (nextGroupStart + nextRiseMs) - gStart);
+            }
+        }
         const fallMin = Math.round(KARAOKE_FALL_MIN_MS * tempoScale);
         const fallMax = Math.round(KARAOKE_FALL_MAX_MS * tempoScale);
         const fallMs = Math.min(fallMax, Math.max(fallMin, Math.round((460 + gDur * 0.14) * tempoScale)));
 
-        const sustainDur = fallStartMs - riseMs;
+        const singEndMs = Math.max(riseMs, gDur);
+        const singSustainDur = singEndMs - riseMs;
+        const totalSustainDur = Math.max(singSustainDur, fallStartMs - riseMs);
         const wavePeriodMs = 60000 / clampedBpm;
-        const useSustainWave = sustainDur >= Math.max(280, Math.round(wavePeriodMs * 0.45));
+        const useSustainWave = singSustainDur >= Math.max(280, Math.round(wavePeriodMs * 0.45));
 
         if (gElapsed < riseMs) {
             const u = gElapsed / riseMs;
             const liftCurve = 0.5 * (1 - Math.cos(Math.PI * Math.pow(u, 0.85)));
             rawLift = KARAOKE_PEAK_LIFT_EM * liftCurve;
         } else if (gElapsed < fallStartMs) {
-            const v = (gElapsed - riseMs) / sustainDur;
             if (useSustainWave) {
-                const cycles = Math.max(1, Math.round(sustainDur / wavePeriodMs));
-                const amp = 0.48 * Math.min(1, sustainDur / (wavePeriodMs * 0.85));
-                const wave = 0.5 * (1 - Math.cos(2 * Math.PI * cycles * v));
-                rawLift = KARAOKE_PEAK_LIFT_EM * (1 - amp * wave);
+                if (gElapsed < singEndMs) {
+                    const v = (gElapsed - riseMs) / singSustainDur;
+                    const cycles = Math.max(1, Math.round(singSustainDur / wavePeriodMs));
+                    const amp = 0.48 * Math.min(1, singSustainDur / (wavePeriodMs * 0.85));
+                    const wave = 0.5 * (1 - Math.cos(2 * Math.PI * cycles * v));
+                    rawLift = KARAOKE_PEAK_LIFT_EM * (1 - amp * wave);
+                } else {
+                    rawLift = KARAOKE_PEAK_LIFT_EM;
+                }
             } else {
+                const v = (gElapsed - riseMs) / totalSustainDur;
                 const sustain = 1 - 0.06 * 0.5 * (1 - Math.cos(Math.PI * v));
                 rawLift = KARAOKE_PEAK_LIFT_EM * sustain;
             }
         } else if (gElapsed < fallStartMs + fallMs) {
             const s = (gElapsed - fallStartMs) / fallMs;
-            const startFraction = useSustainWave ? 1.0 : (sustainDur > 0 ? 0.94 : 1.0);
+            const startFraction = useSustainWave ? 1.0 : (totalSustainDur > 0 ? 0.94 : 1.0);
             const springAlpha = 1.95;
             const springOmega = 2.25 * Math.PI;
             const rawSpring = Math.exp(-springAlpha * s) * (Math.cos(springOmega * s) + (springAlpha / springOmega) * Math.sin(springOmega * s));
@@ -828,8 +886,22 @@ const getKaraokeTokenAppearance = (token, pos, lineRelease = 0, tempoBpm = KARAO
     const glyphCount = hasVisibleChar ? countVisibleGlyphs(token.word) : 1;
     const groupStart = Number.isFinite(token.groupStart) ? token.groupStart : token.wordStart;
     const groupEnd = Number.isFinite(token.groupEnd) ? token.groupEnd : token.wordEnd;
+    const nextGroupStart = Number.isFinite(token.nextGroupStart) ? token.nextGroupStart : null;
+    const nextGroupEnd = Number.isFinite(token.nextGroupEnd) ? token.nextGroupEnd : null;
     const liftScale = getTokenLiftScale(token, glyphCount);
-    const state = computeWordState(pos, token.wordStart, token.wordEnd, glyphCount, lineRelease, groupStart, groupEnd, liftScale, tempoBpm);
+    const state = computeWordState(
+        pos,
+        token.wordStart,
+        token.wordEnd,
+        glyphCount,
+        lineRelease,
+        groupStart,
+        groupEnd,
+        liftScale,
+        tempoBpm,
+        nextGroupStart,
+        nextGroupEnd
+    );
     const isActiveCurrent = hasVisibleChar && state.isCurrent;
     const isActiveSung = hasVisibleChar && state.isSung;
     const className = [
@@ -903,7 +975,7 @@ const expandFallbackDisplayTokens = (fallbackToken) => {
     let acc = 0;
     let cursor = start;
 
-    return pieces.map((piece, idx) => {
+    return attachNextGroupTiming(pieces.map((piece, idx) => {
         const w = weights[idx];
         acc += w;
         const isLast = idx === pieces.length - 1;
@@ -921,7 +993,7 @@ const expandFallbackDisplayTokens = (fallbackToken) => {
         };
         cursor = clampedEnd;
         return outToken;
-    });
+    }));
 };
 
 const renderKaraokeWordList = (tokens, pos, lineRelease, lineAlpha, keyPrefix = "", wordRefs = null, tempoBpm = KARAOKE_DEFAULT_BPM) =>
@@ -950,9 +1022,10 @@ const renderKaraokeWordList = (tokens, pos, lineRelease, lineAlpha, keyPrefix = 
     });
 
 const renderKaraokeTokens = ({ tokens, pos, nextLineStartTime, keyPrefix = "", wordRefs = null, fallbackTokens = null, tempoBpm = KARAOKE_DEFAULT_BPM }) => {
-    const { lineRelease, lineAlpha } = computeLineRelease(pos, tokens, nextLineStartTime);
-    if (tokens.length === 1 && tokens[0]?.isLineFallback) {
-        const expanded = fallbackTokens || expandFallbackDisplayTokens(tokens[0]);
+    const readyTokens = tokens.length === 1 && tokens[0]?.isLineFallback ? tokens : attachNextGroupTiming(tokens);
+    const { lineRelease, lineAlpha } = computeLineRelease(pos, readyTokens, nextLineStartTime);
+    if (readyTokens.length === 1 && readyTokens[0]?.isLineFallback) {
+        const expanded = fallbackTokens || expandFallbackDisplayTokens(readyTokens[0]);
         return react.createElement(
             "span",
             {
@@ -964,7 +1037,7 @@ const renderKaraokeTokens = ({ tokens, pos, nextLineStartTime, keyPrefix = "", w
         );
     }
 
-    return renderKaraokeWordList(tokens, pos, lineRelease, lineAlpha, keyPrefix, wordRefs, tempoBpm);
+    return renderKaraokeWordList(readyTokens, pos, lineRelease, lineAlpha, keyPrefix, wordRefs, tempoBpm);
 };
 
 const KaraokeActiveLine = ({ tokens, lineKey, nextLineStartTime, tempoBpm }) => {
@@ -972,7 +1045,7 @@ const KaraokeActiveLine = ({ tokens, lineKey, nextLineStartTime, tempoBpm }) => 
     const lastPosRef = useRef(null);
     const isLineFallback = tokens.length === 1 && Boolean(tokens[0]?.isLineFallback);
     const effectiveTokens = useMemo(
-        () => (isLineFallback ? expandFallbackDisplayTokens(tokens[0]) : tokens),
+        () => (isLineFallback ? expandFallbackDisplayTokens(tokens[0]) : attachNextGroupTiming(tokens)),
         [isLineFallback, tokens]
     );
 
