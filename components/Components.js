@@ -440,7 +440,25 @@ const resolveKaraokeDisplayTokens = (tokens, textProp, lineStartTime = 0, lineEn
     return out;
 };
 
-const computeWordState = (pos, wordStart, wordEnd) => {
+const KARAOKE_LIFT_OMEGA = 5.2;
+const KARAOKE_LIFT_DAMPING = 0.92;
+const KARAOKE_SETTLE_TAIL_MS = 240;
+
+const countVisibleGlyphs = (str) => Array.from(String(str || "").replace(/\s+/g, "")).length || 1;
+
+const evaluateWordSpringLift = (elapsedMs) => {
+    if (elapsedMs <= 0) return 0;
+    const w = KARAOKE_LIFT_OMEGA;
+    const z = KARAOKE_LIFT_DAMPING;
+    const t = elapsedMs / 1000;
+    const decay = Math.exp(-z * w * t);
+    if (decay < 1e-4) return 1;
+    const wd = w * Math.sqrt(1 - z * z);
+    const val = 1 - decay * (Math.cos(wd * t) + ((z * w) / wd) * Math.sin(wd * t));
+    return Math.min(1.04, Math.max(0, val));
+};
+
+const computeWordState = (pos, wordStart, wordEnd, glyphCount = 1) => {
     const dur = wordEnd - wordStart;
     let progress;
     if (pos < wordStart) {
@@ -450,11 +468,63 @@ const computeWordState = (pos, wordStart, wordEnd) => {
     } else {
         progress = (pos - wordStart) / dur;
     }
+
+    const fadePct = Math.min(48, Math.max(24, Math.round(54 / Math.max(1, glyphCount))));
+    const maskEnd = progress * (100 + fadePct);
+    const maskStart = maskEnd - fadePct;
+
+    const elapsed = pos - wordStart;
+    const liftProgress = evaluateWordSpringLift(elapsed);
+    const isStarted = pos >= wordStart;
+    const isCurrent = pos >= wordStart && pos < wordEnd;
+    const isSung = pos >= wordEnd;
+
+    let vocalEnv = 0;
+    if (isCurrent) {
+        vocalEnv = Math.sin(Math.min(1, progress / 0.25) * (Math.PI / 2));
+    } else if (isSung && pos < wordEnd + KARAOKE_SETTLE_TAIL_MS) {
+        vocalEnv = 0.5 * (1 + Math.cos(Math.PI * Math.min(1, (pos - wordEnd) / KARAOKE_SETTLE_TAIL_MS)));
+    }
+
+    const holdBoost = Math.min(1.45, 1 + Math.max(0, dur - 350) / 1400);
+    const scaleNum = 1 + 0.028 * holdBoost * vocalEnv;
+    const glowAlphaNum = isStarted ? (isSung ? 0.08 + 0.34 * vocalEnv : 0.14 + 0.32 * holdBoost * vocalEnv) : 0;
+
     return {
         progressPct: `${(progress * 100).toFixed(2)}%`,
-        isStarted: pos >= wordStart,
-        isCurrent: pos >= wordStart && pos < wordEnd,
-        isSung: pos >= wordEnd,
+        maskStartPct: `${Math.max(0, maskStart).toFixed(2)}%`,
+        maskEndPct: `${Math.min(100, Math.max(0, maskEnd)).toFixed(2)}%`,
+        liftEm: `${(-0.058 * liftProgress).toFixed(4)}em`,
+        scale: scaleNum.toFixed(4),
+        glowAlpha: glowAlphaNum.toFixed(3),
+        isStarted,
+        isCurrent,
+        isSung,
+    };
+};
+
+const getKaraokeTokenAppearance = (token, pos) => {
+    const hasVisibleChar = /\S/.test(token.word || "");
+    const glyphCount = hasVisibleChar ? countVisibleGlyphs(token.word) : 1;
+    const state = computeWordState(pos, token.wordStart, token.wordEnd, glyphCount);
+    const isActiveCurrent = hasVisibleChar && state.isCurrent;
+    const isActiveSung = hasVisibleChar && state.isSung;
+    const className = [
+        "lyrics-lyricsContainer-Karaoke-Word",
+        state.isStarted ? "lyrics-lyricsContainer-Karaoke-WordActive" : "",
+        isActiveCurrent ? "is-current" : "",
+        isActiveSung ? "is-sung" : "",
+        token.isHtml ? "lyrics-karaoke-has-ruby" : "",
+    ]
+        .filter(Boolean)
+        .join(" ");
+
+    return {
+        state,
+        hasVisibleChar,
+        isActiveCurrent,
+        isActiveSung,
+        className,
     };
 };
 
@@ -468,12 +538,16 @@ const KaraokeActiveLine = ({ tokens, lineKey }) => {
             const el = wordRefs.current[i];
             const token = tokens[i];
             if (!el || !token) continue;
-            const { progressPct, isStarted, isCurrent, isSung } = computeWordState(pos, token.wordStart, token.wordEnd);
-            const hasVisibleChar = /\S/.test(token.word || "");
-            el.style.setProperty("--word-progress", progressPct);
-            el.classList.toggle("lyrics-lyricsContainer-Karaoke-WordActive", isStarted);
-            el.classList.toggle("is-current", hasVisibleChar && isCurrent);
-            el.classList.toggle("is-sung", hasVisibleChar && isSung);
+            const { state, isActiveCurrent, isActiveSung } = getKaraokeTokenAppearance(token, pos);
+            el.style.setProperty("--word-progress", state.progressPct);
+            el.style.setProperty("--word-mask-start", state.maskStartPct);
+            el.style.setProperty("--word-mask-end", state.maskEndPct);
+            el.style.setProperty("--word-lift", state.liftEm);
+            el.style.setProperty("--word-scale", state.scale);
+            el.style.setProperty("--word-glow-alpha", state.glowAlpha);
+            el.classList.toggle("lyrics-lyricsContainer-Karaoke-WordActive", state.isStarted);
+            el.classList.toggle("is-current", isActiveCurrent);
+            el.classList.toggle("is-sung", isActiveSung);
         }
     }, [tokens]);
 
@@ -493,17 +567,7 @@ const KaraokeActiveLine = ({ tokens, lineKey }) => {
 
     const initialPos = getSyncedPlaybackPosition();
     return tokens.map((token, index) => {
-        const { progressPct, isStarted, isCurrent, isSung } = computeWordState(initialPos, token.wordStart, token.wordEnd);
-        const hasVisibleChar = /\S/.test(token.word || "");
-        const className = [
-            "lyrics-lyricsContainer-Karaoke-Word",
-            isStarted ? "lyrics-lyricsContainer-Karaoke-WordActive" : "",
-            hasVisibleChar && isCurrent ? "is-current" : "",
-            hasVisibleChar && isSung ? "is-sung" : "",
-            token.isHtml ? "lyrics-karaoke-has-ruby" : "",
-        ]
-            .filter(Boolean)
-            .join(" ");
+        const { state, className } = getKaraokeTokenAppearance(token, initialPos);
 
         return react.createElement(
             "span",
@@ -514,7 +578,12 @@ const KaraokeActiveLine = ({ tokens, lineKey }) => {
                 },
                 className,
                 style: {
-                    "--word-progress": progressPct,
+                    "--word-progress": state.progressPct,
+                    "--word-mask-start": state.maskStartPct,
+                    "--word-mask-end": state.maskEndPct,
+                    "--word-lift": state.liftEm,
+                    "--word-scale": state.scale,
+                    "--word-glow-alpha": state.glowAlpha,
                     "--word-duration": `${token.duration}ms`,
                 },
                 ...(token.isHtml ? { dangerouslySetInnerHTML: { __html: token.html } } : {}),
@@ -543,24 +612,19 @@ const KaraokeLine = ({ words, text, isActive, position, startTime, endTime }) =>
 
     if (typeof position === "number") {
         return displayTokens.map((token, index) => {
-            const { progressPct, isStarted, isCurrent, isSung } = computeWordState(position, token.wordStart, token.wordEnd);
-            const hasVisibleChar = /\S/.test(token.word || "");
-            const className = [
-                "lyrics-lyricsContainer-Karaoke-Word",
-                isStarted ? "lyrics-lyricsContainer-Karaoke-WordActive" : "",
-                hasVisibleChar && isCurrent ? "is-current" : "",
-                hasVisibleChar && isSung ? "is-sung" : "",
-                token.isHtml ? "lyrics-karaoke-has-ruby" : "",
-            ]
-                .filter(Boolean)
-                .join(" ");
+            const { state, className } = getKaraokeTokenAppearance(token, position);
             return react.createElement(
                 "span",
                 {
                     key: index,
                     className,
                     style: {
-                        "--word-progress": progressPct,
+                        "--word-progress": state.progressPct,
+                        "--word-mask-start": state.maskStartPct,
+                        "--word-mask-end": state.maskEndPct,
+                        "--word-lift": state.liftEm,
+                        "--word-scale": state.scale,
+                        "--word-glow-alpha": state.glowAlpha,
                         "--word-duration": `${token.duration}ms`,
                     },
                     ...(token.isHtml ? { dangerouslySetInnerHTML: { __html: token.html } } : {}),

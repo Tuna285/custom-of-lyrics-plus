@@ -905,6 +905,7 @@ const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, i
                                 return react.createElement(
                                     "p",
                                     {
+                                        className: renderKaraoke ? "lyrics-line-karaoke" : undefined,
                                         // For Furigana/Hiragana HTML strings
                                         ...(typeof mainText === "string" && !renderKaraoke
                                             ? { dangerouslySetInnerHTML: { __html: Utils.rubyTextToHTML(mainText) } }
@@ -1084,6 +1085,7 @@ const SyncedExpandedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copy
                         return react.createElement(
                             "p",
                             {
+                                className: renderKaraoke ? "lyrics-line-karaoke" : undefined,
                                 // For Furigana/Hiragana HTML strings
                                 ...(typeof mainText === "string" && !renderKaraoke
                                     ? { dangerouslySetInnerHTML: { __html: Utils.rubyTextToHTML(mainText) } }
