@@ -810,6 +810,18 @@ const useAutoSnapScroller = ({
     };
 };
 
+const renderLyricsSubLine = (content) => {
+    if (!content) return null;
+    const props = {
+        className: "lyrics-lyricsContainer-LyricsLine-sub",
+    };
+    if (typeof content === "string") {
+        props.dangerouslySetInnerHTML = { __html: Utils.rubyTextToHTML(content) };
+        return react.createElement("p", props);
+    }
+    return react.createElement("p", props, content);
+};
+
 const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, isKara, trackUri, onOpenEditor, ...props }) => {
     const lyrics = rawLyrics || [];
     const isReallySynced = lyrics.length > 0 && lyrics.some(l => l.startTime !== undefined);
@@ -974,30 +986,8 @@ const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, i
                                           })
                                 );
                             })(),
-                            (() => {
-                                if (!subText) return null;
-                                const subProps = {
-                                    className: "lyrics-lyricsContainer-LyricsLine-sub",
-                                    style: { "--sub-lyric-color": CONFIG.visual["inactive-color"] },
-                                };
-                                if (typeof subText === "string") {
-                                    subProps.dangerouslySetInnerHTML = { __html: Utils.rubyTextToHTML(subText) };
-                                    return react.createElement("p", subProps);
-                                }
-                                return react.createElement("p", subProps, subText);
-                            })(),
-                            (() => {
-                                if (!subText2) return null;
-                                const subProps2 = {
-                                    className: "lyrics-lyricsContainer-LyricsLine-sub",
-                                    style: { "--sub-lyric-color": CONFIG.visual["inactive-color"] },
-                                };
-                                if (typeof subText2 === "string") {
-                                    subProps2.dangerouslySetInnerHTML = { __html: Utils.rubyTextToHTML(subText2) };
-                                    return react.createElement("p", subProps2);
-                                }
-                                return react.createElement("p", subProps2, subText2);
-                            })()
+                            renderLyricsSubLine(subText),
+                            renderLyricsSubLine(subText2)
                         );
                     })
                 ),
@@ -1159,24 +1149,8 @@ const SyncedExpandedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copy
                                   })
                         );
                     })(),
-                    subText && react.createElement("p", {
-                        className: "lyrics-lyricsContainer-LyricsLine-sub",
-                        style: {
-                            "--sub-lyric-color": CONFIG.visual["inactive-color"],
-                        },
-                        dangerouslySetInnerHTML: {
-                            __html: Utils.rubyTextToHTML(subText),
-                        },
-                    }),
-                    subText2 && react.createElement("p", {
-                        className: "lyrics-lyricsContainer-LyricsLine-sub",
-                        style: {
-                            "--sub-lyric-color": CONFIG.visual["inactive-color"],
-                        },
-                        dangerouslySetInnerHTML: {
-                            __html: Utils.rubyTextToHTML(subText2),
-                        },
-                    })
+                    renderLyricsSubLine(subText),
+                    renderLyricsSubLine(subText2)
                 );
             })
         ),

@@ -275,6 +275,136 @@ const parseRubyDisplaySegments = (htmlText) => {
     return segments;
 };
 
+const KARAOKE_LATIN_TAIL_RE = /[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}0-9'\u2019-]$/u;
+const KARAOKE_LATIN_HEAD_RE = /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}0-9'\u2019]/u;
+const KARAOKE_CLOSING_PUNCT_RE = /^[.,!?;:\u2026'"\u2019\u201D)\]\u300D\u300F\uFF09\u3001\u3002]+$/;
+const KARAOKE_OPENING_PUNCT_RE = /^[(\[{\u2018\u201C\u300C\u300E\uFF08\u3010"']+$/;
+
+const normalizeKaraokeCompare = (s) =>
+    String(s || "")
+        .normalize("NFKC")
+        .replace(/[\u2018\u2019\u2032\uFF07]/g, "'")
+        .replace(/[\u201C\u201D\uFF02]/g, '"')
+        .replace(/\s+/g, "")
+        .toLowerCase();
+
+const stripKaraokePunct = (s) => normalizeKaraokeCompare(s).replace(/[^\p{L}\p{N}]/gu, "");
+
+const splitMultiWordTokens = (tokens) => {
+    const out = [];
+    for (let i = 0; i < tokens.length; i++) {
+        const token = tokens[i];
+        const word = token.word || "";
+        const pieces = word.match(/^\s*\S+\s*|\S+\s*/g);
+        if (!pieces || pieces.length <= 1) {
+            out.push(token);
+            continue;
+        }
+        const totalStart = token.wordStart;
+        const totalEnd = token.wordEnd;
+        const totalDur = Math.max(0, totalEnd - totalStart);
+        const weights = pieces.map((p) => Math.max(1, Array.from(p.trim()).length));
+        const totalWeight = weights.reduce((sum, w) => sum + w, 0) || pieces.length;
+        let accWeight = 0;
+        let cursor = totalStart;
+        for (let pIdx = 0; pIdx < pieces.length; pIdx++) {
+            accWeight += weights[pIdx];
+            const isLast = pIdx === pieces.length - 1;
+            const segEnd = isLast ? totalEnd : Math.round(totalStart + (totalDur * accWeight) / totalWeight);
+            const clampedEnd = Math.max(cursor, Math.min(totalEnd, segEnd));
+            out.push({
+                ...token,
+                word: pieces[pIdx],
+                wordStart: cursor,
+                wordEnd: clampedEnd,
+                duration: Math.max(0, clampedEnd - cursor),
+            });
+            cursor = clampedEnd;
+        }
+    }
+    return out;
+};
+
+const subdivideSimultaneousTokens = (tokens) => {
+    if (tokens.length <= 1) return tokens;
+    const out = tokens.map((t) => ({ ...t }));
+    let i = 0;
+    while (i < out.length) {
+        if (!/\S/.test(out[i].word || "")) {
+            i++;
+            continue;
+        }
+        let j = i + 1;
+        while (
+            j < out.length &&
+            out[j].wordStart === out[i].wordStart &&
+            out[j].wordEnd === out[i].wordEnd
+        ) {
+            j++;
+        }
+        if (j - i > 1 && out[i].wordEnd > out[i].wordStart) {
+            const runStart = out[i].wordStart;
+            const runEnd = out[i].wordEnd;
+            const runDur = runEnd - runStart;
+            const weights = [];
+            let totalWeight = 0;
+            for (let k = i; k < j; k++) {
+                const w = /\S/.test(out[k].word || "") ? countVisibleGlyphs(out[k].word) : 0;
+                weights.push(w);
+                totalWeight += w;
+            }
+            if (totalWeight > 0) {
+                let acc = 0;
+                let cursor = runStart;
+                for (let k = i; k < j; k++) {
+                    acc += weights[k - i];
+                    const isLast = k === j - 1;
+                    const segEnd = isLast ? runEnd : Math.round(runStart + (runDur * acc) / totalWeight);
+                    const clampedEnd = Math.max(cursor, Math.min(runEnd, segEnd));
+                    out[k].wordStart = cursor;
+                    out[k].wordEnd = clampedEnd;
+                    out[k].duration = Math.max(0, clampedEnd - cursor);
+                    cursor = clampedEnd;
+                }
+            }
+        }
+        i = j;
+    }
+    return out;
+};
+
+const annotateWordGroups = (tokens) => {
+    if (!Array.isArray(tokens) || tokens.length === 0) return tokens;
+    const out = tokens.map((t) => ({ ...t, groupStart: t.wordStart, groupEnd: t.wordEnd }));
+    let i = 0;
+    while (i < out.length) {
+        let j = i;
+        while (j + 1 < out.length) {
+            const currText = out[j].word || "";
+            const nextText = out[j + 1].word || "";
+            if (!currText || !nextText || /\s$/.test(currText) || /^\s/.test(nextText)) break;
+            const sameLatinWord = KARAOKE_LATIN_TAIL_RE.test(currText) && KARAOKE_LATIN_HEAD_RE.test(nextText);
+            const trailingPunct = KARAOKE_CLOSING_PUNCT_RE.test(nextText.trim());
+            if (!sameLatinWord && !trailingPunct) break;
+            j++;
+        }
+        if (j > i) {
+            let groupStart = out[i].wordStart;
+            let groupEnd = out[i].wordEnd;
+            for (let k = i + 1; k <= j; k++) {
+                if (out[k].wordStart < groupStart) groupStart = out[k].wordStart;
+                if (out[k].wordEnd > groupEnd) groupEnd = out[k].wordEnd;
+            }
+            for (let k = i; k <= j; k++) {
+                out[k].groupStart = groupStart;
+                out[k].groupEnd = groupEnd;
+            }
+        }
+        i = j + 1;
+    }
+    return out;
+};
+
 const normalizeKaraokeWords = (rawWords, textProp, lineStartTime = 0, lineEndTime) => {
     const source =
         Array.isArray(rawWords) && rawWords.length > 0
@@ -288,11 +418,18 @@ const normalizeKaraokeWords = (rawWords, textProp, lineStartTime = 0, lineEndTim
         if (!plain) return [];
         const start = Number.isFinite(Number(lineStartTime)) ? Number(lineStartTime) : 0;
         const end = Number.isFinite(Number(lineEndTime)) ? Math.max(start, Number(lineEndTime)) : start + 400;
-        return [{ word: plain, wordStart: start, wordEnd: end, duration: Math.max(0, end - start), isHtml: false }];
+        return [{
+            word: plain,
+            wordStart: start,
+            wordEnd: end,
+            duration: Math.max(0, end - start),
+            isHtml: false,
+            isLineFallback: true,
+        }];
     }
 
     let cursor = Number.isFinite(Number(lineStartTime)) ? Number(lineStartTime) : 0;
-    return source.map((item, index) => {
+    const mapped = source.map((item, index) => {
         const entry = typeof item === "string" ? { word: item } : item || {};
         const wordText = typeof entry.word === "string" ? entry.word : String(entry.word ?? "");
         const wordStart = Number.isFinite(Number(entry.startTime)) ? Number(entry.startTime) : cursor;
@@ -320,7 +457,125 @@ const normalizeKaraokeWords = (rawWords, textProp, lineStartTime = 0, lineEndTim
             isHtml: false,
         };
     });
+
+    if (mapped.length === 1 && /\S\s+\S/.test((mapped[0].word || "").trim())) {
+        return [{ ...mapped[0], isLineFallback: true }];
+    }
+
+    return subdivideSimultaneousTokens(splitMultiWordTokens(mapped));
 };
+
+const alignSegmentsToTimedTokens = (tokens, segments, useCoreOnly) => {
+    const weightOf = (s) => (useCoreOnly ? stripKaraokePunct(s).length : normalizeKaraokeCompare(s).length);
+    const units = [];
+    for (let i = 0; i < segments.length; i++) {
+        const seg = segments[i];
+        if (seg.isRuby) {
+            units.push({ isRuby: true, baseText: seg.baseText, html: seg.html });
+        } else {
+            const chars = Array.from(seg.baseText || "");
+            for (let c = 0; c < chars.length; c++) {
+                units.push({ isRuby: false, baseText: chars[c], html: chars[c] });
+            }
+        }
+    }
+
+    const out = [];
+    let tIdx = 0;
+    let sIdx = 0;
+    let tWeight = 0;
+    let sWeight = 0;
+    let pendingPrefix = [];
+
+    while (tIdx < tokens.length && sIdx < units.length) {
+        const tokW = weightOf(tokens[tIdx].word);
+        if (tokW === 0) {
+            tIdx++;
+            continue;
+        }
+        const unitW = weightOf(units[sIdx].baseText);
+        if (unitW === 0) {
+            pendingPrefix.push(units[sIdx++]);
+            continue;
+        }
+
+        const groupTokStart = tIdx;
+        const groupUnits = pendingPrefix.splice(0);
+        groupUnits.push(units[sIdx]);
+        let tEnd = tWeight + tokW;
+        let sEnd = sWeight + unitW;
+
+        while (tEnd !== sEnd) {
+            if (tEnd < sEnd) {
+                tIdx++;
+                if (tIdx >= tokens.length) break;
+                tEnd += weightOf(tokens[tIdx].word);
+            } else {
+                sIdx++;
+                if (sIdx >= units.length) break;
+                groupUnits.push(units[sIdx]);
+                sEnd += weightOf(units[sIdx].baseText);
+            }
+        }
+
+        const groupTokEnd = Math.min(tIdx, tokens.length - 1);
+        let nextUnitIdx = Math.min(sIdx + 1, units.length);
+        // Pull trailing whitespace/closing punctuation into the completed token, stopping before opening brackets.
+        let sawSpace = false;
+        while (nextUnitIdx < units.length && weightOf(units[nextUnitIdx].baseText) === 0) {
+            const ch = units[nextUnitIdx].baseText;
+            if (sawSpace && KARAOKE_OPENING_PUNCT_RE.test(ch)) break;
+            if (/\s/.test(ch)) sawSpace = true;
+            groupUnits.push(units[nextUnitIdx++]);
+        }
+
+        const groupHasRuby = groupUnits.some((u) => u.isRuby);
+        const wordText = groupUnits.map((u) => u.baseText).join("");
+        const wordStart = tokens[groupTokStart].wordStart;
+        const wordEnd = tokens[groupTokEnd].wordEnd;
+        out.push({
+            word: wordText,
+            ...(groupHasRuby ? { html: groupUnits.map((u) => (u.isRuby ? u.html : escapeHtmlPlain(u.baseText))).join(""), isHtml: true } : { isHtml: false }),
+            wordStart,
+            wordEnd,
+            duration: Math.max(0, wordEnd - wordStart),
+        });
+
+        tWeight = tEnd;
+        sWeight = sEnd;
+        tIdx = groupTokEnd + 1;
+        sIdx = nextUnitIdx;
+    }
+
+    if ((pendingPrefix.length > 0 || sIdx < units.length) && out.length > 0) {
+        const tailUnits = [...pendingPrefix, ...units.slice(sIdx)];
+        const prev = out[out.length - 1];
+        const prevWordBefore = prev.word;
+        const tailText = tailUnits.map((u) => u.baseText).join("");
+        const hasTailRuby = tailUnits.some((u) => u.isRuby);
+        prev.word = prevWordBefore + tailText;
+        if (prev.isHtml || hasTailRuby) {
+            const prevHtml = prev.isHtml ? prev.html : escapeHtmlPlain(prevWordBefore);
+            prev.html = prevHtml + tailUnits.map((u) => (u.isRuby ? u.html : escapeHtmlPlain(u.baseText))).join("");
+            prev.isHtml = true;
+        }
+    }
+
+    while (tIdx < tokens.length) {
+        if (weightOf(tokens[tIdx].word) > 0) {
+            out.push(tokens[tIdx]);
+        }
+        tIdx++;
+    }
+
+    return out;
+};
+
+const escapeHtmlPlain = (str) =>
+    String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
 
 const resolveKaraokeDisplayTokens = (tokens, textProp, lineStartTime = 0, lineEndTime) => {
     if (!Array.isArray(tokens) || tokens.length === 0) {
@@ -330,7 +585,8 @@ const resolveKaraokeDisplayTokens = (tokens, textProp, lineStartTime = 0, lineEn
     }
 
     if (typeof textProp !== "string" || !textProp.trim()) {
-        return tokens;
+        if (tokens.length === 1 && tokens[0]?.isLineFallback) return tokens;
+        return annotateWordGroups(tokens);
     }
 
     const hasRuby = /<ruby\b/i.test(textProp);
@@ -338,12 +594,32 @@ const resolveKaraokeDisplayTokens = (tokens, textProp, lineStartTime = 0, lineEn
         ? parseRubyDisplaySegments(textProp)
         : [{ isRuby: false, baseText: stripTagsPlain(textProp), html: textProp }];
 
-    const normNonWs = (s) => String(s || "").normalize("NFKC").replace(/\s+/g, "").toLowerCase();
-    const tokensNorm = normNonWs(tokens.map((t) => t.word).join(""));
-    const propNorm = normNonWs(segments.map((s) => s.baseText).join(""));
+    if (tokens.length === 1 && tokens[0]?.isLineFallback) {
+        const firstStart = tokens[0].wordStart;
+        const lastEnd = tokens[0].wordEnd;
+        const duration = Math.max(0, lastEnd - firstStart);
+        if (hasRuby) {
+            const sanitized = typeof Utils !== "undefined" && Utils?.rubyTextToHTML ? Utils.rubyTextToHTML(textProp) : textProp;
+            return [{ word: stripTagsPlain(textProp), html: sanitized, isHtml: true, isLineFallback: true, wordStart: firstStart, wordEnd: lastEnd, duration }];
+        }
+        return [{ word: stripTagsPlain(textProp), isHtml: false, isLineFallback: true, wordStart: firstStart, wordEnd: lastEnd, duration }];
+    }
+
+    const propJoined = segments.map((s) => s.baseText).join("");
+    const tokensJoined = tokens.map((t) => t.word).join("");
+    const propNorm = normalizeKaraokeCompare(propJoined);
+    const tokensNorm = normalizeKaraokeCompare(tokensJoined);
+    const propCore = stripKaraokePunct(propJoined);
+    const tokensCore = stripKaraokePunct(tokensJoined);
+
+    const exactNonWsMatch = propNorm === tokensNorm;
+    const coreMatch = propCore.length > 0 && propCore === tokensCore;
 
     // Respect replaced translation (e.g. "Replace original" display mode) instead of overwriting with source words.
-    if (propNorm !== tokensNorm) {
+    if (!exactNonWsMatch && !coreMatch) {
+        if (propCore.length === 0 && tokensCore.length === 0 && !hasRuby) {
+            return annotateWordGroups(tokens);
+        }
         const firstStart = tokens[0].wordStart;
         const lastEnd = Math.max(
             tokens[tokens.length - 1].wordEnd,
@@ -357,94 +633,19 @@ const resolveKaraokeDisplayTokens = (tokens, textProp, lineStartTime = 0, lineEn
         return [{ word: stripTagsPlain(textProp), isHtml: false, isLineFallback: true, wordStart: firstStart, wordEnd: lastEnd, duration }];
     }
 
-    if (!hasRuby) {
-        return tokens;
+    if (!hasRuby && exactNonWsMatch) {
+        return annotateWordGroups(tokens);
     }
 
-    // Align <ruby> segments cleanly onto timed tokens (merging char-by-char tokens that belong to one kanji <ruby> block).
-    const nonWsLen = (s) => String(s || "").normalize("NFKC").replace(/\s+/g, "").length;
-    const out = [];
-    let tIdx = 0;
-    let sIdx = 0;
-    let tChar = 0;
-    let sChar = 0;
-
-    while (tIdx < tokens.length && sIdx < segments.length) {
-        if (nonWsLen(tokens[tIdx].word) === 0) {
-            out.push(tokens[tIdx++]);
-            continue;
-        }
-        if (nonWsLen(segments[sIdx].baseText) === 0) {
-            sIdx++;
-            continue;
-        }
-
-        const groupTokStart = tIdx;
-        const groupSegStart = sIdx;
-        let tEnd = tChar + nonWsLen(tokens[tIdx].word);
-        let sEnd = sChar + nonWsLen(segments[sIdx].baseText);
-
-        while (tEnd !== sEnd) {
-            if (tEnd < sEnd) {
-                tIdx++;
-                if (tIdx >= tokens.length) break;
-                tEnd += nonWsLen(tokens[tIdx].word);
-            } else {
-                sIdx++;
-                if (sIdx >= segments.length) break;
-                sEnd += nonWsLen(segments[sIdx].baseText);
-            }
-        }
-
-        const groupTokEnd = Math.min(tIdx, tokens.length - 1);
-        const groupSegEnd = Math.min(sIdx, segments.length - 1);
-        const groupSegs = segments.slice(groupSegStart, groupSegEnd + 1);
-        const groupHasRuby = groupSegs.some((seg) => seg.isRuby);
-
-        if (groupHasRuby) {
-            const leadingWsMatch = tokens[groupTokStart].word.match(/^\s+/);
-            const trailingWsMatch = tokens[groupTokEnd].word.match(/\s+$/);
-            let html = groupSegs.map((seg) => (seg.isRuby ? seg.html : seg.baseText)).join("");
-            if (leadingWsMatch && !/^\s/.test(html)) {
-                html = leadingWsMatch[0] + html;
-            }
-            if (trailingWsMatch && !/\s$/.test(html)) {
-                html = html + trailingWsMatch[0];
-            }
-            const wordStart = tokens[groupTokStart].wordStart;
-            const wordEnd = tokens[groupTokEnd].wordEnd;
-            out.push({
-                word: groupSegs.map((seg) => seg.baseText).join(""),
-                html,
-                isHtml: true,
-                wordStart,
-                wordEnd,
-                duration: Math.max(0, wordEnd - wordStart),
-            });
-        } else {
-            for (let k = groupTokStart; k <= groupTokEnd; k++) {
-                out.push(tokens[k]);
-            }
-        }
-
-        tChar = tEnd;
-        sChar = sEnd;
-        tIdx = groupTokEnd + 1;
-        sIdx = groupSegEnd + 1;
-    }
-
-    while (tIdx < tokens.length) {
-        out.push(tokens[tIdx++]);
-    }
-
-    return out;
+    return annotateWordGroups(alignSegmentsToTimedTokens(tokens, segments, !exactNonWsMatch));
 };
 
-const KARAOKE_SETTLE_TAIL_MS = 260;
 const KARAOKE_LINE_RELEASE_MS = 340;
-const KARAOKE_REST_LIFT_EM = -0.032;
-const KARAOKE_PEAK_LIFT_EM = -0.068;
-const KARAOKE_PEAK_SCALE = 1.016;
+const KARAOKE_PEAK_LIFT_EM = -0.072;
+const KARAOKE_RISE_MIN_MS = 65;
+const KARAOKE_RISE_MAX_MS = 140;
+const KARAOKE_SETTLE_TAIL_MS = 220;
+const KARAOKE_BOUNCE_MAX_MS = 920;
 
 const countVisibleGlyphs = (str) => Array.from(String(str || "").replace(/\s+/g, "")).length || 1;
 
@@ -505,7 +706,7 @@ const computeLineRelease = (pos, tokens, nextLineStartTime) => {
     };
 };
 
-const computeWordState = (pos, wordStart, wordEnd, glyphCount = 1, lineRelease = 0) => {
+const computeWordState = (pos, wordStart, wordEnd, glyphCount = 1, lineRelease = 0, groupStart = wordStart, groupEnd = wordEnd) => {
     const dur = wordEnd - wordStart;
     let progress;
     if (pos < wordStart) {
@@ -516,40 +717,41 @@ const computeWordState = (pos, wordStart, wordEnd, glyphCount = 1, lineRelease =
         progress = (pos - wordStart) / dur;
     }
 
-    const fadePct = Math.min(34, Math.max(18, Math.round(44 / Math.max(1, glyphCount))));
+    const fadePct = Math.min(40, Math.max(20, Math.round(52 / Math.max(1, glyphCount))));
     const maskEnd = progress * (100 + fadePct);
     const maskStart = maskEnd - fadePct;
 
-    const elapsed = pos - wordStart;
+    const gStart = Number.isFinite(groupStart) ? groupStart : wordStart;
+    const gEnd = Number.isFinite(groupEnd) ? groupEnd : wordEnd;
+    const gDur = Math.max(0, gEnd - gStart);
+    const gElapsed = pos - gStart;
     const isStarted = pos >= wordStart;
     const isCurrent = pos >= wordStart && pos < wordEnd;
     const isSung = pos >= wordEnd;
 
     let rawLift = 0;
-    let rawScale = 1;
-    if (isCurrent) {
-        const riseWindow = Math.min(180, Math.max(70, dur * 0.5));
-        const u = Math.min(1, Math.max(0, elapsed / riseWindow));
-        const attack = 1 - Math.pow(1 - u, 3);
-        rawLift = KARAOKE_PEAK_LIFT_EM * attack;
-        rawScale = 1 + (KARAOKE_PEAK_SCALE - 1) * attack;
-    } else if (isSung) {
-        const tSettle = Math.min(1, Math.max(0, (pos - wordEnd) / KARAOKE_SETTLE_TAIL_MS));
-        const smooth = 0.5 * (1 - Math.cos(Math.PI * tSettle));
-        rawLift = KARAOKE_PEAK_LIFT_EM + (KARAOKE_REST_LIFT_EM - KARAOKE_PEAK_LIFT_EM) * smooth;
-        rawScale = 1 + (KARAOKE_PEAK_SCALE - 1) * (1 - smooth);
+    if (gElapsed >= 0) {
+        const riseMs = Math.min(KARAOKE_RISE_MAX_MS, Math.max(KARAOKE_RISE_MIN_MS, gDur * 0.38));
+        const settleEndMs = Math.max(riseMs + KARAOKE_SETTLE_TAIL_MS, Math.min(gDur + 180, KARAOKE_BOUNCE_MAX_MS));
+        if (gElapsed < riseMs) {
+            const u = gElapsed / riseMs;
+            const attack = 1 - Math.pow(1 - u, 3);
+            rawLift = KARAOKE_PEAK_LIFT_EM * attack;
+        } else if (gElapsed < settleEndMs) {
+            const v = (gElapsed - riseMs) / (settleEndMs - riseMs);
+            rawLift = KARAOKE_PEAK_LIFT_EM * 0.5 * (1 + Math.cos(Math.PI * v));
+        }
     }
 
     const releaseFactor = 1 - Math.min(1, Math.max(0, lineRelease));
     const liftNum = rawLift * releaseFactor;
-    const scaleNum = 1 + (rawScale - 1) * releaseFactor;
 
     return {
         progressPct: `${(progress * 100).toFixed(2)}%`,
         maskStartPct: `${Math.max(0, maskStart).toFixed(2)}%`,
         maskEndPct: `${Math.min(100, Math.max(0, maskEnd)).toFixed(2)}%`,
         liftEm: `${(Math.abs(liftNum) < 1e-6 ? 0 : liftNum).toFixed(4)}em`,
-        scale: scaleNum.toFixed(4),
+        scale: "1.0000",
         glowAlpha: "0.000",
         isStarted,
         isCurrent,
@@ -560,7 +762,9 @@ const computeWordState = (pos, wordStart, wordEnd, glyphCount = 1, lineRelease =
 const getKaraokeTokenAppearance = (token, pos, lineRelease = 0) => {
     const hasVisibleChar = /\S/.test(token.word || "");
     const glyphCount = hasVisibleChar ? countVisibleGlyphs(token.word) : 1;
-    const state = computeWordState(pos, token.wordStart, token.wordEnd, glyphCount, lineRelease);
+    const groupStart = Number.isFinite(token.groupStart) ? token.groupStart : token.wordStart;
+    const groupEnd = Number.isFinite(token.groupEnd) ? token.groupEnd : token.wordEnd;
+    const state = computeWordState(pos, token.wordStart, token.wordEnd, glyphCount, lineRelease, groupStart, groupEnd);
     const isActiveCurrent = hasVisibleChar && state.isCurrent;
     const isActiveSung = hasVisibleChar && state.isSung;
     const className = [
@@ -574,7 +778,7 @@ const getKaraokeTokenAppearance = (token, pos, lineRelease = 0) => {
         .join(" ");
 
     return {
-        state,
+        state: hasVisibleChar ? state : { ...state, liftEm: "0.0000em" },
         hasVisibleChar,
         isActiveCurrent,
         isActiveSung,

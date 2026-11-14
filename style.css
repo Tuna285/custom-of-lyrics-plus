@@ -455,8 +455,8 @@
 }
 
 .lyrics-lyricsContainer-SyncedLyrics .lyrics-lyricsContainer-LyricsLine {
-  opacity: 0.7;
-  transform: scale(0.975);
+  opacity: 0.92;
+  transform: scale(0.985);
   transform-origin: var(--lyrics-align-text, center);
   transition-property: transform, color, opacity, background-color;
   transition-duration: 0.55s, 0.48s, 0.48s, 0.2s;
@@ -495,9 +495,9 @@
 
 .lyrics-lyricsContainer-UnsyncedLyricsPage.is-synced
   .lyrics-lyricsContainer-LyricsLine {
-  opacity: 0.74;
+  opacity: 0.92;
   transform-origin: var(--lyrics-align-text, center);
-  transform: scale(0.98);
+  transform: scale(0.988);
   transition:
     color 0.48s cubic-bezier(0.37, 0, 0.63, 1),
     opacity 0.48s cubic-bezier(0.37, 0, 0.63, 1),
@@ -692,25 +692,25 @@ rt {
 
 .lyrics-lyricsContainer-SyncedContent .lyrics-lyricsContainer-LyricsLine p.lyrics-lyricsContainer-LyricsLine-sub,
 .lyrics-lyricsContainer-LyricsLine-sub {
-  font-size: 0.78em;
-  font-weight: 600;
-  letter-spacing: -0.012em;
-  line-height: 1.34;
-  margin-top: 0.26em;
-  color: var(--sub-lyric-color, inherit);
+  font-size: 0.84em;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  line-height: 1.32;
+  margin-top: 0.24em;
+  color: inherit;
   opacity: 1;
   text-shadow: none;
   transition: color 0.35s ease, opacity 0.35s ease;
 }
 
 .lyrics-lyricsContainer-LyricsLine-active .lyrics-lyricsContainer-LyricsLine-sub {
-  color: var(--sub-lyric-color, var(--lyrics-color-active));
-  opacity: 0.86;
+  color: var(--lyrics-color-active);
+  opacity: 0.94;
   text-shadow: 0 1px 6px rgba(0, 0, 0, 0.28);
 }
 
 .video-bg-active .lyrics-lyricsContainer-LyricsLine-active .lyrics-lyricsContainer-LyricsLine-sub {
-  opacity: 0.94;
+  opacity: 0.98;
   text-shadow: 0 1px 6px rgba(0, 0, 0, 0.75);
 }
 
@@ -848,10 +848,9 @@ div.lyrics-tabBar-headerItemLink {
   --word-mask-start: 0%;
   --word-mask-end: 0%;
   --word-lift: 0em;
-  --word-scale: 1;
   --word-glow-alpha: 0;
   --karaoke-line-alpha: 1;
-  --karaoke-unsung-alpha: 0.38;
+  --karaoke-unsung-alpha: 0.42;
   display: inline-block;
   vertical-align: baseline;
   white-space: pre-wrap;
@@ -864,18 +863,17 @@ div.lyrics-tabBar-headerItemLink {
     90deg,
     #000 0%,
     #000 var(--word-mask-start, 0%),
-    rgba(0, 0, 0, var(--karaoke-unsung-alpha, 0.38)) var(--word-mask-end, 0%),
-    rgba(0, 0, 0, var(--karaoke-unsung-alpha, 0.38)) 100%
+    rgba(0, 0, 0, var(--karaoke-unsung-alpha, 0.42)) var(--word-mask-end, 0%),
+    rgba(0, 0, 0, var(--karaoke-unsung-alpha, 0.42)) 100%
   );
   mask-image: linear-gradient(
     90deg,
     #000 0%,
     #000 var(--word-mask-start, 0%),
-    rgba(0, 0, 0, var(--karaoke-unsung-alpha, 0.38)) var(--word-mask-end, 0%),
-    rgba(0, 0, 0, var(--karaoke-unsung-alpha, 0.38)) 100%
+    rgba(0, 0, 0, var(--karaoke-unsung-alpha, 0.42)) var(--word-mask-end, 0%),
+    rgba(0, 0, 0, var(--karaoke-unsung-alpha, 0.42)) 100%
   );
-  transform: translate3d(0, var(--word-lift, 0em), 0) scale(var(--word-scale, 1));
-  transform-origin: center 75%;
+  transform: translate3d(0, var(--word-lift, 0em), 0);
   text-shadow: none;
   will-change: transform;
 }
