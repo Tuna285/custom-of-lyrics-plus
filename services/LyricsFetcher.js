@@ -197,6 +197,13 @@ const LyricsFetcher = {
             const finalData = { ...resultData, uri: trackInfo.uri };
 
             if (Array.isArray(finalData.karaoke) && finalData.karaoke.length > 0) {
+                const pickVocalMeta = (src, fallback = null) => ({
+                    ...((src?.performer || fallback?.performer) ? { performer: src?.performer || fallback.performer } : {}),
+                    ...((src?.agent || fallback?.agent) ? { agent: src?.agent || fallback.agent } : {}),
+                    ...((src?.agentType || fallback?.agentType) ? { agentType: src?.agentType || fallback.agentType } : {}),
+                    ...((src?.isBackground || fallback?.isBackground) ? { isBackground: true } : {}),
+                    ...((src?.bgVocal || fallback?.bgVocal) ? { bgVocal: src?.bgVocal || fallback.bgVocal } : {}),
+                });
                 if (Array.isArray(finalData.synced) && finalData.synced.length > 0) {
                     finalData.synced = finalData.synced.map((line, idx) => {
                         if (line?.words?.length) return line;
@@ -210,6 +217,7 @@ const LyricsFetcher = {
                             ? {
                                   ...line,
                                   words,
+                                  ...pickVocalMeta(line, matched),
                                   ...(typeof line.endTime !== "number" && typeof matched.endTime === "number"
                                       ? { endTime: matched.endTime }
                                       : {}),
@@ -226,7 +234,7 @@ const LyricsFetcher = {
                             startTime: line.startTime,
                             ...(typeof line.endTime === "number" ? { endTime: line.endTime } : {}),
                             ...(words ? { words } : {}),
-                            ...(line.performer ? { performer: line.performer } : {}),
+                            ...pickVocalMeta(line),
                         };
                     });
                 }

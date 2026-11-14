@@ -425,6 +425,13 @@ const ManualSearchModal = (() => {
                         synced = ProviderMusixmatch.getSynced(body);
                         const mxmKaraoke = ProviderMusixmatch.getKaraoke?.(body);
                         if (mxmKaraoke?.length) {
+                            const pickVocalMeta = (src, fallback = null) => ({
+                                ...((src?.performer || fallback?.performer) ? { performer: src?.performer || fallback.performer } : {}),
+                                ...((src?.agent || fallback?.agent) ? { agent: src?.agent || fallback.agent } : {}),
+                                ...((src?.agentType || fallback?.agentType) ? { agentType: src?.agentType || fallback.agentType } : {}),
+                                ...((src?.isBackground || fallback?.isBackground) ? { isBackground: true } : {}),
+                                ...((src?.bgVocal || fallback?.bgVocal) ? { bgVocal: src?.bgVocal || fallback.bgVocal } : {}),
+                            });
                             if (synced?.length) {
                                 synced = synced.map((line, idx) => {
                                     const direct = mxmKaraoke[idx];
@@ -436,6 +443,7 @@ const ManualSearchModal = (() => {
                                         ? {
                                               ...line,
                                               words: matched.words,
+                                              ...pickVocalMeta(line, matched),
                                               ...(typeof line.endTime !== "number" && typeof matched.endTime === "number"
                                                   ? { endTime: matched.endTime }
                                                   : {}),
@@ -449,7 +457,7 @@ const ManualSearchModal = (() => {
                                     startTime: line.startTime,
                                     ...(typeof line.endTime === "number" ? { endTime: line.endTime } : {}),
                                     words: line.words || line.text,
-                                    ...(line.performer ? { performer: line.performer } : {}),
+                                    ...pickVocalMeta(line),
                                 }));
                             }
                         }

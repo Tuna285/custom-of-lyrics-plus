@@ -9,7 +9,7 @@ const isReallyNote = (text) => {
 
 // Check if a lyric line object is a note (checks all text fields)
 const isNoteLineObject = (line) => {
-    if (!line) return false;
+    if (!line || line.bgVocal?.text) return false;
     // Check all possible text fields for note content
     const textIsNote = isReallyNote(line.text);
     const originalIsNote = isReallyNote(line.originalText);
@@ -222,7 +222,7 @@ const isRenderableNoteTexts = (mainText, subText, subText2) => {
 };
 
 const isRenderableNoteLine = (line) => {
-    if (!line || typeof Utils === "undefined") return false;
+    if (!line || line.bgVocal?.text || typeof Utils === "undefined") return false;
     const { mainText, subText, subText2 } = Utils.getDisplayTexts(line.text, line.originalText, line.text2);
     return isRenderableNoteTexts(mainText, subText, subText2);
 };
@@ -475,10 +475,10 @@ const computeCenteredScrollTop = (containerHeight, elementTop, elementHeight, po
 };
 
 const AUTO_SNAP_DELAY_MS = 2500;
-const SPRING_OMEGA = 11.2;
-const SPRING_SETTLE_EPSILON = 0.25;
-const SPRING_VELOCITY_EPSILON = 5;
-const SPRING_MAX_DURATION_SEC = 1.2;
+const SPRING_OMEGA = 8.4;
+const SPRING_SETTLE_EPSILON = 0.08;
+const SPRING_VELOCITY_EPSILON = 1.5;
+const SPRING_MAX_DURATION_SEC = 1.4;
 
 const getBlurTier = (distance) => Math.min(3, Math.abs(distance || 0));
 
@@ -491,6 +491,17 @@ const getAnimationTimestampMs = () =>
     typeof performance !== "undefined" && typeof performance.now === "function"
         ? performance.now()
         : Date.now();
+
+const setContentTransformY = (contentEl, translateY) => {
+    if (!contentEl?.style) return;
+    if (Math.abs(translateY) < 0.02) {
+        if (contentEl.style.transform) contentEl.style.transform = "";
+        if (contentEl.style.willChange) contentEl.style.willChange = "";
+        return;
+    }
+    contentEl.style.willChange = "transform";
+    contentEl.style.transform = `translate3d(0, ${translateY.toFixed(3)}px, 0)`;
+};
 
 /**
  * Critically damped harmonic oscillator (zeta = 1, 0% overshoot).
@@ -539,15 +550,84 @@ const useAutoSnapScroller = ({
     const snapTimerRef = useRef(null);
     const prevTrackKeyRef = useRef(trackKey);
     const springStateRef = useRef(null);
+    const cascadeAnimsRef = useRef([]);
 
-    const cancelSpringScroll = useCallback(() => {
-        const activeSpring = springStateRef.current;
-        if (!activeSpring) return;
-        if (activeSpring.rafId && typeof cancelAnimationFrame === "function") {
-            cancelAnimationFrame(activeSpring.rafId);
+    const cancelCascadeWave = useCallback(() => {
+        const anims = cascadeAnimsRef.current;
+        if (!anims.length) return;
+        for (let i = 0; i < anims.length; i++) {
+            try { anims[i].cancel(); } catch (_) {}
         }
-        springStateRef.current = null;
+        cascadeAnimsRef.current = [];
     }, []);
+
+    const triggerCascadeWave = useCallback((contentEl, targetEl, deltaPx) => {
+        if (!contentEl || !targetEl || Math.abs(deltaPx) < 2) return;
+        cancelCascadeWave();
+        const lines = typeof contentEl.querySelectorAll === "function"
+            ? Array.from(contentEl.querySelectorAll(".lyrics-lyricsContainer-LyricsLine"))
+            : Array.from(contentEl.children || []);
+        const targetIdx = lines.indexOf(targetEl);
+        if (targetIdx < 0) return;
+
+        const movingDown = deltaPx >= 0;
+        const nudgePx = movingDown ? 4.5 : -4.5;
+        const startIdx = Math.max(0, targetIdx - 2);
+        const endIdx = Math.min(lines.length - 1, targetIdx + 5);
+        const created = [];
+
+        for (let i = startIdx; i <= endIdx; i++) {
+            const el = lines[i];
+            if (!el || typeof el.animate !== "function") continue;
+            if (el.classList?.contains("lyrics-line-offscreen") || el.classList?.contains("lyrics-lyricsContainer-LyricsSpacerLine")) {
+                continue;
+            }
+            const waveIndex = movingDown ? Math.max(0, i - Math.max(0, targetIdx - 1)) : Math.max(0, (targetIdx + 1) - i);
+            try {
+                const anim = el.animate(
+                    [
+                        { transform: `translate3d(0, ${nudgePx}px, 0)` },
+                        { transform: "translate3d(0, 0px, 0)" },
+                    ],
+                    {
+                        duration: 360,
+                        delay: Math.min(160, waveIndex * 26),
+                        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+                        composite: "add",
+                        fill: "none",
+                    }
+                );
+                if (anim) {
+                    created.push(anim);
+                    anim.onfinish = () => {
+                        const list = cascadeAnimsRef.current;
+                        const pos = list.indexOf(anim);
+                        if (pos !== -1) list.splice(pos, 1);
+                    };
+                }
+            } catch (_) {}
+        }
+        cascadeAnimsRef.current = created;
+    }, [cancelCascadeWave]);
+
+    const cancelSpringScroll = useCallback(({ commit = true } = {}) => {
+        cancelCascadeWave();
+        const activeSpring = springStateRef.current;
+        const container = containerRef?.current;
+        if (activeSpring) {
+            if (activeSpring.rafId && typeof cancelAnimationFrame === "function") {
+                cancelAnimationFrame(activeSpring.rafId);
+            }
+            if (commit && container && Number.isFinite(container.scrollTop)) {
+                const liveOffset = Number.isFinite(activeSpring.currentOffset)
+                    ? activeSpring.currentOffset
+                    : activeSpring.initialOffset;
+                container.scrollTop = activeSpring.targetTop + liveOffset;
+            }
+            springStateRef.current = null;
+        }
+        setContentTransformY(contentRef?.current, 0);
+    }, [containerRef, contentRef, cancelCascadeWave]);
 
     const setUserScrollingClass = useCallback((active) => {
         const container = containerRef.current;
@@ -610,16 +690,28 @@ const useAutoSnapScroller = ({
             reducedMotion: false,
             canAnimate,
         })) {
-            cancelSpringScroll();
-            const initialOffset = currentTop - nextTop;
+            cancelSpringScroll({ commit: false });
+            container.scrollTop = nextTop;
+            const actualTargetTop = Number.isFinite(container.scrollTop) ? container.scrollTop : nextTop;
+            const initialOffset = currentTop - actualTargetTop;
+            const content = contentRef?.current;
+
+            if (Math.abs(initialOffset) <= SPRING_SETTLE_EPSILON && Math.abs(currentVelocity) <= SPRING_VELOCITY_EPSILON) {
+                setContentTransformY(content, 0);
+                return true;
+            }
+
             const state = {
-                targetTop: nextTop,
+                targetTop: actualTargetTop,
                 initialOffset,
+                currentOffset: initialOffset,
                 initialVelocity: currentVelocity,
                 startTimeMs: nowMs,
                 rafId: 0,
             };
             springStateRef.current = state;
+            setContentTransformY(content, -initialOffset);
+            triggerCascadeWave(content, target, -initialOffset);
 
             const tick = (frameTimeMs) => {
                 if (springStateRef.current !== state) return;
@@ -628,12 +720,13 @@ const useAutoSnapScroller = ({
                     : getAnimationTimestampMs();
                 const elapsedSec = Math.max(0, (sampleMs - state.startTimeMs) / 1000);
                 const next = evaluateCriticallyDampedSpring(state.initialOffset, state.initialVelocity, elapsedSec);
+                state.currentOffset = next.offset;
                 if (next.settled) {
-                    container.scrollTop = state.targetTop;
+                    setContentTransformY(contentRef?.current, 0);
                     springStateRef.current = null;
                     return;
                 }
-                container.scrollTop = state.targetTop + next.offset;
+                setContentTransformY(contentRef?.current, -next.offset);
                 state.rafId = requestAnimationFrame(tick);
             };
 
@@ -641,10 +734,10 @@ const useAutoSnapScroller = ({
             return true;
         }
 
-        cancelSpringScroll();
+        cancelSpringScroll({ commit: false });
         applyInstantScrollTop(container, nextTop, behavior);
         return true;
-    }, [containerRef, targetRef, enabled, positionPercent, cancelSpringScroll, applyInstantScrollTop]);
+    }, [containerRef, contentRef, targetRef, enabled, positionPercent, cancelSpringScroll, triggerCascadeWave, applyInstantScrollTop]);
 
     const clearSnapTimer = useCallback(() => {
         if (snapTimerRef.current) {
@@ -678,7 +771,7 @@ const useAutoSnapScroller = ({
 
     useEffect(() => {
         return () => {
-            cancelSpringScroll();
+            cancelSpringScroll({ commit: false });
             clearSnapTimer();
             userScrollingRef.current = false;
             setUserScrollingClass(false);
@@ -690,13 +783,13 @@ const useAutoSnapScroller = ({
             prevTrackKeyRef.current = trackKey;
             hasInitialCenteredRef.current = false;
             lastViewportHeightRef.current = 0;
-            cancelSpringScroll();
+            cancelSpringScroll({ commit: false });
             clearSnapTimer();
             userScrollingRef.current = false;
             setUserScrollingClass(false);
         }
         if (!enabled) {
-            cancelSpringScroll();
+            cancelSpringScroll({ commit: false });
             clearSnapTimer();
             userScrollingRef.current = false;
             setUserScrollingClass(false);
@@ -822,6 +915,167 @@ const renderLyricsSubLine = (content) => {
     return react.createElement("p", props, content);
 };
 
+const isGroupPerformerLabel = (performer, agentType) =>
+    agentType === "group" || /^(both|all|all artists|everyone|chorus|ensemble|v1000)$/i.test(String(performer || "").trim());
+
+const computeLineVocalMeta = (lines) => {
+    if (!Array.isArray(lines) || lines.length === 0) {
+        return { isMultiSinger: false, lineMeta: [] };
+    }
+    const soloSpeakers = [];
+    let hasGroup = false;
+    for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        if (!line || isEmptySpacerLine(line)) continue;
+        if (isGroupPerformerLabel(line.performer, line.agentType)) {
+            hasGroup = true;
+            continue;
+        }
+        const key = line.agent || line.performer || "";
+        if (key && !soloSpeakers.includes(key)) {
+            soloSpeakers.push(key);
+        }
+    }
+
+    const isMultiSinger = soloSpeakers.length >= 2 || (soloSpeakers.length >= 1 && hasGroup);
+    if (!isMultiSinger) {
+        return {
+            isMultiSinger: false,
+            lineMeta: lines.map((line) => ({
+                duetClass: "",
+                showSpeakerLabel: null,
+                isBackground: Boolean(line?.isBackground),
+            })),
+        };
+    }
+
+    const primaryKey = soloSpeakers.includes("v1") ? "v1" : soloSpeakers[0];
+    let prevSpeakerKey = null;
+    const lineMeta = lines.map((line) => {
+        if (!line || isEmptySpacerLine(line)) {
+            return { duetClass: "", showSpeakerLabel: null, isBackground: false };
+        }
+        const isGroup = isGroupPerformerLabel(line.performer, line.agentType);
+        const rawKey = isGroup ? "__group__" : (line.agent || line.performer || "");
+        if (!rawKey) {
+            // Reset speaker badge memory across unlabeled instrumental interludes
+            if (isNoteLineObject(line) && !line.bgVocal) prevSpeakerKey = null;
+            return {
+                duetClass: "",
+                showSpeakerLabel: null,
+                isBackground: Boolean(line.isBackground),
+            };
+        }
+        let duetClass = "";
+        if (isGroup) {
+            duetClass = "lyrics-line-duet-group";
+        } else if (rawKey === primaryKey) {
+            duetClass = "lyrics-line-duet-primary";
+        } else {
+            duetClass = "lyrics-line-duet-opposite";
+        }
+        const labelText = typeof line.performer === "string" ? line.performer.trim() : "";
+        const showSpeakerLabel = labelText && rawKey !== prevSpeakerKey ? labelText : null;
+        prevSpeakerKey = rawKey;
+        return {
+            duetClass,
+            showSpeakerLabel,
+            isBackground: Boolean(line.isBackground),
+        };
+    });
+
+    return { isMultiSinger: true, lineMeta };
+};
+
+const renderSpeakerBadge = (label) => {
+    if (!label) return null;
+    return react.createElement(
+        "div",
+        { className: "lyrics-line-speaker-wrap" },
+        react.createElement("span", { className: "lyrics-line-speaker-badge" }, label)
+    );
+};
+
+const renderBackingVocal = ({ bgVocal, isActive, isKara, tempoBpm, nextLineStartTime }) => {
+    if (!bgVocal || !bgVocal.text) return null;
+    const rawBgText = typeof bgVocal.text === "string" ? bgVocal.text.trim() : "";
+    if (!rawBgText && !Array.isArray(bgVocal.words)) return null;
+    const hasParens = /^[\(\（].*[\)\）]$/.test(rawBgText);
+    const bgWords = Array.isArray(bgVocal.words) && bgVocal.words.length > 0 ? bgVocal.words : null;
+    const useBgKaraoke = Boolean(isKara && bgWords);
+    const className = `lyrics-lyricsContainer-LyricsLine-bg${useBgKaraoke ? " lyrics-line-karaoke" : ""}${hasParens ? "" : " lyrics-bg-auto-parens"}`;
+
+    return react.createElement(
+        "p",
+        {
+            className,
+            ...(!useBgKaraoke && rawBgText
+                ? { dangerouslySetInnerHTML: { __html: Utils.rubyTextToHTML(rawBgText) } }
+                : {}),
+        },
+        useBgKaraoke
+            ? react.createElement(KaraokeLine, {
+                  words: bgWords,
+                  text: rawBgText,
+                  startTime: bgVocal.startTime,
+                  endTime: bgVocal.endTime,
+                  nextLineStartTime: nextLineStartTime ?? bgVocal.endTime,
+                  tempoBpm,
+                  isActive,
+              })
+            : null
+    );
+};
+
+const renderLyricsLineContent = ({
+    mainText,
+    subText,
+    subText2,
+    lineWords,
+    renderKaraoke,
+    startTime,
+    endTime,
+    nextTimedStart,
+    tempoBpm,
+    isActive,
+    isKara,
+    speakerLabel,
+    bgVocal,
+}) => [
+    renderSpeakerBadge(speakerLabel),
+    react.createElement(
+        "p",
+        {
+            key: "main",
+            className: renderKaraoke ? "lyrics-line-karaoke" : undefined,
+            // For Furigana/Hiragana HTML strings
+            ...(typeof mainText === "string" && !renderKaraoke
+                ? { dangerouslySetInnerHTML: { __html: Utils.rubyTextToHTML(mainText) } }
+                : {}),
+        },
+        !renderKaraoke
+            ? (typeof mainText === "string" ? null : mainText)
+            : react.createElement(KaraokeLine, {
+                  words: lineWords,
+                  text: mainText,
+                  startTime,
+                  endTime,
+                  nextLineStartTime: nextTimedStart,
+                  tempoBpm,
+                  isActive,
+              })
+    ),
+    renderBackingVocal({
+        bgVocal,
+        isActive,
+        isKara,
+        tempoBpm,
+        nextLineStartTime: nextTimedStart,
+    }),
+    renderLyricsSubLine(subText),
+    renderLyricsSubLine(subText2),
+];
+
 const resolveEffectiveTempoBpm = (tempoBpm, lyrics) => {
     const direct = Number(tempoBpm);
     if (Number.isFinite(direct) && direct > 0) return direct;
@@ -877,6 +1131,7 @@ const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, i
     const effectiveTempoBpm = useMemo(() => resolveEffectiveTempoBpm(tempoBpm, lyrics), [tempoBpm, lyrics]);
 
     const lyricWithEmptyLines = useMemo(() => buildPaddedLyrics(lyrics, 2), [lyrics]);
+    const vocalLayout = useMemo(() => computeLineVocalMeta(lyricWithEmptyLines), [lyricWithEmptyLines]);
 
     const lyricsId = useMemo(() => lyrics[0]?.text || "no-lyrics", [lyrics]);
 
@@ -926,7 +1181,7 @@ const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, i
                         className: "lyrics-lyricsContainer-SyncedContent",
                         ref: lyricContentEle,
                     },
-                    lyricWithEmptyLines.map(({ text, lineNumber, startTime, endTime, words, originalText, text2, rawIndex, isIntro }, i) => {
+                    lyricWithEmptyLines.map(({ text, lineNumber, startTime, endTime, words, originalText, text2, rawIndex, isIntro, bgVocal }, i) => {
                         const isActive = i === activeLineIndex;
                         if (isEmptySpacerLine({ text, rawIndex, isIntro })) {
                             return react.createElement("div", {
@@ -938,6 +1193,7 @@ const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, i
                         }
                         const lineWords = Array.isArray(words) && words.length > 0 ? words : (Array.isArray(text) ? text : null);
                         const renderKaraoke = Boolean(isKara && lineWords);
+                        const vMeta = vocalLayout.lineMeta[i] || {};
 
                         let className = "lyrics-lyricsContainer-LyricsLine";
                         let ref;
@@ -949,6 +1205,12 @@ const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, i
                         if (renderKaraoke) {
                             className += " lyrics-lyricsContainer-LyricsLine-karaoke";
                         }
+                        if (vMeta.duetClass) {
+                            className += ` ${vMeta.duetClass}`;
+                        }
+                        if (vMeta.isBackground) {
+                            className += " lyrics-line-backing";
+                        }
 
                         const animationIndex = i - activeLineIndex;
                         const isOutsideWindow = isLineOutsideWindow(animationIndex, linesBefore, linesAfter);
@@ -957,9 +1219,9 @@ const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, i
                         }
                         const { mainText, subText, subText2 } = Utils.getDisplayTexts(text, originalText, text2);
 
-                        // Check if this is a note line - only render IdlingIndicator if ALL texts are notes
+                        // Check if this is a note line - only render IdlingIndicator if ALL texts are notes (and no backing vocal)
                         // This prevents duplicate indicators when display mode shows both original and translation
-                        const isNote = isRenderableNoteTexts(mainText, subText, subText2);
+                        const isNote = !bgVocal && isRenderableNoteTexts(mainText, subText, subText2);
 
                         if (isNote) {
                             return renderIdlingIndicator({
@@ -975,6 +1237,8 @@ const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, i
                                 ref,
                             });
                         }
+
+                        const nextTimedStart = getNextTimedLineStart(lyricWithEmptyLines, i);
 
                         return react.createElement(
                             "div",
@@ -995,31 +1259,21 @@ const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, i
                                 },
                                 onContextMenu: createLineContextHandler(setContextMenuState, lyrics, rawIndex, subText),
                             },
-                            (() => {
-                                return react.createElement(
-                                    "p",
-                                    {
-                                        className: renderKaraoke ? "lyrics-line-karaoke" : undefined,
-                                        // For Furigana/Hiragana HTML strings
-                                        ...(typeof mainText === "string" && !renderKaraoke
-                                            ? { dangerouslySetInnerHTML: { __html: Utils.rubyTextToHTML(mainText) } }
-                                            : {}),
-                                    },
-                                    !renderKaraoke
-                                        ? (typeof mainText === "string" ? null : mainText)
-                                        : react.createElement(KaraokeLine, {
-                                              words: lineWords,
-                                              text: mainText,
-                                              startTime,
-                                              endTime,
-                                              nextLineStartTime: getNextTimedLineStart(lyricWithEmptyLines, i),
-                                              tempoBpm: effectiveTempoBpm,
-                                              isActive,
-                                          })
-                                );
-                            })(),
-                            renderLyricsSubLine(subText),
-                            renderLyricsSubLine(subText2)
+                            ...renderLyricsLineContent({
+                                mainText,
+                                subText,
+                                subText2,
+                                lineWords,
+                                renderKaraoke,
+                                startTime,
+                                endTime,
+                                nextTimedStart,
+                                tempoBpm: effectiveTempoBpm,
+                                isActive,
+                                isKara,
+                                speakerLabel: vMeta.showSpeakerLabel,
+                                bgVocal,
+                            })
                         );
                     })
                 ),
@@ -1046,6 +1300,7 @@ const SyncedExpandedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copy
     const effectiveTempoBpm = useMemo(() => resolveEffectiveTempoBpm(tempoBpm, lyrics), [tempoBpm, lyrics]);
 
     const padded = useMemo(() => buildPaddedLyrics(lyrics, 1), [lyrics]);
+    const vocalLayout = useMemo(() => computeLineVocalMeta(padded), [padded]);
 
     const lyricsId = useMemo(() => lyrics[0]?.text || "no-lyrics", [lyrics]);
 
@@ -1091,7 +1346,7 @@ const SyncedExpandedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copy
                 className: "lyrics-lyricsContainer-SyncedContent",
                 ref: contentRef,
             },
-            padded.map(({ text, startTime, endTime, words, originalText, text2, rawIndex, isIntro }, i) => {
+            padded.map(({ text, startTime, endTime, words, originalText, text2, rawIndex, isIntro, bgVocal }, i) => {
                 const isActive = !isReallySynced || i === activeLineIndex;
                 if (isEmptySpacerLine({ text, rawIndex, isIntro })) {
                     return react.createElement("div", {
@@ -1113,6 +1368,7 @@ const SyncedExpandedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copy
 
                 const lineWords = Array.isArray(words) && words.length > 0 ? words : (Array.isArray(text) ? text : null);
                 const renderKaraoke = Boolean(isKara && lineWords);
+                const vMeta = vocalLayout.lineMeta[i] || {};
 
                 let className = "lyrics-lyricsContainer-LyricsLine";
                 if (isActive) {
@@ -1121,10 +1377,16 @@ const SyncedExpandedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copy
                 if (renderKaraoke) {
                     className += " lyrics-lyricsContainer-LyricsLine-karaoke";
                 }
+                if (vMeta.duetClass) {
+                    className += ` ${vMeta.duetClass}`;
+                }
+                if (vMeta.isBackground) {
+                    className += " lyrics-line-backing";
+                }
 
-                // Check if this is a note line - only render IdlingIndicator if ALL texts are notes
+                // Check if this is a note line - only render IdlingIndicator if ALL texts are notes (and no backing vocal)
                 // This prevents duplicate indicators when display mode shows both original and translation
-                const isNote = isRenderableNoteTexts(mainText, subText, subText2);
+                const isNote = !bgVocal && isRenderableNoteTexts(mainText, subText, subText2);
 
                 if (isNote) {
                     return renderIdlingIndicator({
@@ -1140,6 +1402,8 @@ const SyncedExpandedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copy
                         ref,
                     });
                 }
+
+                const nextTimedStart = getNextTimedLineStart(padded, i);
 
                 return react.createElement(
                     "div",
@@ -1160,31 +1424,21 @@ const SyncedExpandedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copy
                         },
                         onContextMenu: createLineContextHandler(setContextMenuState, lyrics, rawIndex, subText),
                     },
-                    (() => {
-                        return react.createElement(
-                            "p",
-                            {
-                                className: renderKaraoke ? "lyrics-line-karaoke" : undefined,
-                                // For Furigana/Hiragana HTML strings
-                                ...(typeof mainText === "string" && !renderKaraoke
-                                    ? { dangerouslySetInnerHTML: { __html: Utils.rubyTextToHTML(mainText) } }
-                                    : {}),
-                            },
-                            !renderKaraoke
-                                ? (typeof mainText === "string" ? null : mainText)
-                                : react.createElement(KaraokeLine, {
-                                      words: lineWords,
-                                      text: mainText,
-                                      startTime,
-                                      endTime,
-                                      nextLineStartTime: getNextTimedLineStart(padded, i),
-                                      tempoBpm: effectiveTempoBpm,
-                                      isActive,
-                                  })
-                        );
-                    })(),
-                    renderLyricsSubLine(subText),
-                    renderLyricsSubLine(subText2)
+                    ...renderLyricsLineContent({
+                        mainText,
+                        subText,
+                        subText2,
+                        lineWords,
+                        renderKaraoke,
+                        startTime,
+                        endTime,
+                        nextTimedStart,
+                        tempoBpm: effectiveTempoBpm,
+                        isActive,
+                        isKara,
+                        speakerLabel: vMeta.showSpeakerLabel,
+                        bgVocal,
+                    })
                 );
             })
         ),

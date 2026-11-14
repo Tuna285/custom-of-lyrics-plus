@@ -718,6 +718,90 @@ rt {
   text-shadow: none;
 }
 
+.lyrics-lyricsContainer-SyncedContent .lyrics-lyricsContainer-LyricsLine.lyrics-line-duet-primary {
+  text-align: left;
+  transform-origin: left center;
+}
+
+.lyrics-lyricsContainer-SyncedContent .lyrics-lyricsContainer-LyricsLine.lyrics-line-duet-opposite {
+  text-align: right;
+  transform-origin: right center;
+}
+
+.lyrics-lyricsContainer-SyncedContent .lyrics-lyricsContainer-LyricsLine.lyrics-line-duet-group {
+  text-align: center;
+  transform-origin: center center;
+}
+
+.lyrics-line-speaker-wrap {
+  display: block;
+  margin-bottom: 0.16em;
+  line-height: 1;
+}
+
+.lyrics-line-speaker-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.36em;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  line-height: 1.25;
+  text-transform: uppercase;
+  padding: 0.24em 0.68em;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.11);
+  color: inherit;
+  opacity: 0.78;
+  text-shadow: none;
+}
+
+.lyrics-lyricsContainer-LyricsLine-active .lyrics-line-speaker-badge {
+  background: rgba(255, 255, 255, 0.17);
+  opacity: 0.94;
+}
+
+.lyrics-lyricsContainer-LyricsContainer.video-bg-active .lyrics-line-speaker-badge {
+  background: rgba(0, 0, 0, 0.38);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.75);
+}
+
+.lyrics-lyricsContainer-SyncedContent .lyrics-lyricsContainer-LyricsLine p.lyrics-lyricsContainer-LyricsLine-bg,
+.lyrics-lyricsContainer-LyricsLine-bg {
+  font-size: 0.66em;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.32;
+  margin-top: 0.24em;
+  color: inherit;
+  opacity: 0.78;
+  text-shadow: none;
+  transition: color 0.35s ease, opacity 0.35s ease;
+}
+
+.lyrics-lyricsContainer-LyricsLine-active .lyrics-lyricsContainer-LyricsLine-bg {
+  opacity: 0.94;
+}
+
+.lyrics-lyricsContainer-LyricsLine-bg.lyrics-bg-auto-parens::before {
+  content: "(";
+  opacity: 0.72;
+}
+
+.lyrics-lyricsContainer-LyricsLine-bg.lyrics-bg-auto-parens::after {
+  content: ")";
+  opacity: 0.72;
+}
+
+.lyrics-lyricsContainer-LyricsContainer.video-bg-active .lyrics-lyricsContainer-LyricsLine-bg {
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.75);
+}
+
+.lyrics-lyricsContainer-SyncedLyrics .lyrics-lyricsContainer-LyricsLine.lyrics-line-backing,
+.lyrics-lyricsContainer-UnsyncedLyricsPage .lyrics-lyricsContainer-LyricsLine.lyrics-line-backing {
+  font-size: calc(var(--lyrics-font-size) * 0.78);
+  font-weight: 600;
+}
+
 .lyrics-lyricsContainer-LyricsLine ruby {
   ruby-position: over;
 }

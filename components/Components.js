@@ -799,7 +799,22 @@ const computeWordState = (
     } else if (dur <= 0 || pos >= wordEnd) {
         progress = 1;
     } else {
-        progress = (pos - wordStart) / dur;
+        const rawProgress = (pos - wordStart) / dur;
+        // C1-smooth linear-body -> quadratic ease-out tail: preserves audio attack sync while
+        // decelerating gracefully to 0 velocity at completion instead of stopping abruptly.
+        if (dur >= 115) {
+            const minLinearFraction = glyphCount >= 18 ? 0.78 : 0.56;
+            const durWeight = Math.min(1, Math.max(0, (dur - 160) / 620));
+            const k = Math.max(minLinearFraction, 0.74 - 0.18 * durWeight);
+            if (rawProgress <= k) {
+                progress = (2 * rawProgress) / (1 + k);
+            } else {
+                const tail = 1 - rawProgress;
+                progress = 1 - (tail * tail) / (1 - k * k);
+            }
+        } else {
+            progress = rawProgress;
+        }
     }
 
     // Keep transition feather around ~1-1.5 glyphs so long phrases stay crisp and legible

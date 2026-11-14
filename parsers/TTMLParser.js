@@ -1,5 +1,5 @@
 const TTMLParser = (() => {
-  const SKIPPED_ROLES = new Set(["x-translation", "x-roman", "x-bg"]);
+  const SKIPPED_ROLES = new Set(["x-translation", "x-roman"]);
 
   function decodeXmlEntities(str) {
     if (!str || !str.includes("&")) return str;
@@ -201,22 +201,108 @@ const TTMLParser = (() => {
     return false;
   }
 
+  function parseAgents(root) {
+    const agents = Object.create(null);
+    const agentNodes = collectElementsByTag(root, "agent");
+    for (const node of agentNodes) {
+      const id = (getAttr(node.attrs, ["xml:id", "id"]) || "").trim();
+      if (!id) continue;
+      const rawType = (getAttr(node.attrs, ["type"]) || "person").trim().toLowerCase();
+      const type = rawType === "group" || rawType === "other" ? rawType : "person";
+      const nameNode = collectElementsByTag(node, "name")[0];
+      const rawName = nameNode ? extractPlainNodeText(nameNode).replace(/\s+/g, " ").trim() : "";
+      const name = rawName && !/^v\d+$/i.test(rawName) ? rawName : "";
+      agents[id] = { id, type, name };
+    }
+    return agents;
+  }
+
+  function normalizeTokensToWords(rawTokens, startTime, endTime, fallbackText, allowSingleFallback, mergeEdgeParens = false) {
+    const timedTokens = rawTokens.filter((t) => typeof t.startTime === "number");
+    let normalizedWords = null;
+
+    if (timedTokens.length > 0) {
+      let cloned = rawTokens.map((t) => ({ ...t }));
+      if (mergeEdgeParens && cloned.length > 1) {
+        if (typeof cloned[0].startTime !== "number" && /^[\(\（\s]+$/.test(cloned[0].word)) {
+          cloned[1].word = cloned[0].word.replace(/^\s+/, "") + cloned[1].word;
+          cloned.shift();
+        }
+        if (cloned.length > 1) {
+          const last = cloned[cloned.length - 1];
+          if (typeof last.startTime !== "number" && /^[\)\）\s]+$/.test(last.word)) {
+            cloned[cloned.length - 2].word += last.word.replace(/\s+$/, "");
+            cloned.pop();
+          }
+        }
+      }
+      if (cloned.length > 0) {
+        cloned[0].word = cloned[0].word.replace(/^\s+/, "");
+        cloned[cloned.length - 1].word = cloned[cloned.length - 1].word.replace(/\s+$/, "");
+      }
+
+      normalizedWords = [];
+      for (let w = 0; w < cloned.length; w++) {
+        const token = cloned[w];
+        if (!token.word) continue;
+        const prevEnd = normalizedWords.length > 0 ? normalizedWords[normalizedWords.length - 1].endTime : startTime;
+        const wordStart = typeof token.startTime === "number" ? Math.max(0, token.startTime) : prevEnd;
+
+        let nextStart = null;
+        for (let k = w + 1; k < cloned.length; k++) {
+          if (typeof cloned[k].startTime === "number") {
+            nextStart = cloned[k].startTime;
+            break;
+          }
+        }
+
+        let wordEnd = typeof token.endTime === "number" ? token.endTime : nextStart ?? endTime;
+        if (wordEnd < wordStart) wordEnd = wordStart;
+
+        normalizedWords.push({
+          word: token.word,
+          startTime: wordStart,
+          endTime: wordEnd,
+          time: Math.max(0, wordEnd - wordStart),
+        });
+      }
+    }
+
+    if ((!normalizedWords || normalizedWords.length === 0) && allowSingleFallback && fallbackText) {
+      normalizedWords = [
+        {
+          word: fallbackText,
+          startTime,
+          endTime,
+          time: Math.max(0, endTime - startTime),
+        },
+      ];
+    }
+
+    return normalizedWords;
+  }
+
   function parse(ttmlText, durationMs = 0) {
     if (typeof ttmlText !== "string" || !ttmlText.trim()) return null;
 
     const root = parseXmlTree(ttmlText);
     if (!root) return null;
 
+    const agentsMap = parseAgents(root);
     const paragraphs = collectElementsByTag(root, "p");
     if (!paragraphs.length) return null;
 
     const rawLines = [];
 
     for (const pNode of paragraphs) {
-      const tokens = [];
-      let hasTimedWords = false;
+      const mainTokens = [];
+      const bgTokens = [];
+      let hasMainTimedWords = false;
+      let hasBgTimedWords = false;
+      const rootIsBg = getRole(pNode) === "x-bg";
 
-      const walk = (node) => {
+      const walk = (node, inBg) => {
+        const activeTokens = inBg ? bgTokens : mainTokens;
         for (let i = 0; i < node.children.length; i++) {
           const child = node.children[i];
           if (child.type === "text") {
@@ -225,32 +311,37 @@ const TTMLParser = (() => {
 
             if (/^\s+$/.test(rawText)) {
               // Drop XML pretty-print indentation containing newlines; preserve horizontal word spaces.
-              if (!/[\r\n]/.test(rawText) && tokens.length > 0) {
+              if (!/[\r\n]/.test(rawText) && activeTokens.length > 0) {
                 const hasMoreContent = node.children.slice(i + 1).some((sibling) => {
                   if (sibling.type === "text") return /\S/.test(sibling.text || "");
-                  return !isSkippedNode(sibling) && extractPlainNodeText(sibling).trim().length > 0;
+                  if (isSkippedNode(sibling)) return false;
+                  if (!inBg && getRole(sibling) === "x-bg") return false;
+                  return extractPlainNodeText(sibling).trim().length > 0;
                 });
-                if (hasMoreContent && !/\s$/.test(tokens[tokens.length - 1].word)) {
-                  tokens[tokens.length - 1].word += " ";
+                if (hasMoreContent && !/\s$/.test(activeTokens[activeTokens.length - 1].word)) {
+                  activeTokens[activeTokens.length - 1].word += " ";
                 }
               }
               continue;
             }
 
             const cleaned = rawText.replace(/[\r\n\t]+/g, " ");
-            if (tokens.length > 0 && !/^\s/.test(cleaned) && !/\s$/.test(tokens[tokens.length - 1].word)) {
-              tokens[tokens.length - 1].word += cleaned;
+            if (activeTokens.length > 0 && !/^\s/.test(cleaned) && !/\s$/.test(activeTokens[activeTokens.length - 1].word)) {
+              activeTokens[activeTokens.length - 1].word += cleaned;
             } else {
-              tokens.push({ word: cleaned, startTime: null, endTime: null });
+              activeTokens.push({ word: cleaned, startTime: null, endTime: null });
             }
             continue;
           }
 
           if (child.type !== "element" || isSkippedNode(child)) continue;
 
+          const childIsBg = inBg || getRole(child) === "x-bg";
+          const targetTokens = childIsBg ? bgTokens : mainTokens;
+
           if (child.tag === "br" || child.tag.endsWith(":br")) {
-            if (tokens.length > 0 && !/\s$/.test(tokens[tokens.length - 1].word)) {
-              tokens[tokens.length - 1].word += " ";
+            if (targetTokens.length > 0 && !/\s$/.test(targetTokens[targetTokens.length - 1].word)) {
+              targetTokens[targetTokens.length - 1].word += " ";
             }
             continue;
           }
@@ -260,43 +351,55 @@ const TTMLParser = (() => {
           const spanDur = parseTimestampMs(getAttr(child.attrs, ["dur"]));
 
           if ((child.tag === "span" || child.tag.endsWith(":span")) && hasTimedSpanChild(child)) {
-            walk(child);
+            walk(child, childIsBg);
             continue;
           }
 
           if (spanBegin !== null) {
             const spanText = extractPlainNodeText(child).replace(/[\r\n\t]+/g, " ");
             if (!spanText) continue;
-            hasTimedWords = true;
-            const resolvedEnd = spanEnd !== null ? spanEnd : spanDur !== null ? spanBegin + spanDur : null;
-            tokens.push({
+            if (childIsBg) hasBgTimedWords = true;
+            else hasMainTimedWords = true;
+            const resolvedSpanEnd = spanEnd !== null ? spanEnd : spanDur !== null ? spanBegin + spanDur : null;
+            targetTokens.push({
               word: spanText,
               startTime: spanBegin,
-              endTime: resolvedEnd !== null && resolvedEnd >= spanBegin ? resolvedEnd : null,
+              endTime: resolvedSpanEnd !== null && resolvedSpanEnd >= spanBegin ? resolvedSpanEnd : null,
             });
             continue;
           }
 
-          walk(child);
+          walk(child, childIsBg);
         }
       };
 
-      walk(pNode);
+      walk(pNode, rootIsBg);
 
-      const lineText = tokens
+      const mainText = mainTokens
+        .map((t) => t.word)
+        .join("")
+        .replace(/\s+/g, " ")
+        .trim();
+      const bgText = bgTokens
         .map((t) => t.word)
         .join("")
         .replace(/\s+/g, " ")
         .trim();
 
-      if (!lineText) continue;
+      if (!mainText && !bgText) continue;
+
+      const isBackground = !mainText && Boolean(bgText);
+      const lineText = isBackground ? bgText : mainText;
+      const lineTokens = isBackground ? bgTokens : mainTokens;
+      const hasTimedWords = isBackground ? hasBgTimedWords : hasMainTimedWords;
+      const bgData = !isBackground && bgText ? { text: bgText, tokens: bgTokens, hasTimedWords: hasBgTimedWords } : null;
 
       let lineStart = parseTimestampMs(getAttr(pNode.attrs, ["begin"]));
       let lineEnd = parseTimestampMs(getAttr(pNode.attrs, ["end"]));
       const lineDur = parseTimestampMs(getAttr(pNode.attrs, ["dur"]));
 
       if (lineStart === null) {
-        const firstTimed = tokens.find((t) => typeof t.startTime === "number");
+        const firstTimed = lineTokens.find((t) => typeof t.startTime === "number") || bgTokens.find((t) => typeof t.startTime === "number");
         lineStart = firstTimed ? firstTimed.startTime : null;
       }
       if (lineStart === null) continue;
@@ -305,12 +408,22 @@ const TTMLParser = (() => {
         lineEnd = lineStart + lineDur;
       }
 
+      const rawAgent = (getAttr(pNode.attrs, ["ttm:agent", "agent"]) || "").trim();
+      const agentMeta = rawAgent ? agentsMap[rawAgent] : null;
+      const agentType = agentMeta?.type || (rawAgent === "v1000" ? "group" : rawAgent ? "person" : "");
+      const performer = agentMeta?.name || "";
+
       rawLines.push({
         lineText,
         lineStart,
         lineEnd,
-        tokens,
+        tokens: lineTokens,
         hasTimedWords,
+        isBackground,
+        bgData,
+        agent: rawAgent,
+        agentType,
+        performer,
       });
     }
 
@@ -318,7 +431,7 @@ const TTMLParser = (() => {
 
     rawLines.sort((a, b) => a.lineStart - b.lineStart);
 
-    const hasAnyWordSync = rawLines.some((line) => line.hasTimedWords);
+    const hasAnyWordSync = rawLines.some((line) => line.hasTimedWords || line.bgData?.hasTimedWords);
     const synced = [];
     const karaoke = hasAnyWordSync ? [] : null;
     const unsynced = [];
@@ -326,7 +439,8 @@ const TTMLParser = (() => {
     for (let i = 0; i < rawLines.length; i++) {
       const line = rawLines[i];
       const nextLineStart = rawLines[i + 1]?.lineStart;
-      const maxTokenEnd = line.tokens.reduce(
+      const allLineTokens = line.bgData ? [...line.tokens, ...line.bgData.tokens] : line.tokens;
+      const maxTokenEnd = allLineTokens.reduce(
         (maxEnd, token) => Math.max(maxEnd, token.endTime ?? token.startTime ?? line.lineStart),
         line.lineStart
       );
@@ -344,55 +458,37 @@ const TTMLParser = (() => {
         }
       }
 
-      let normalizedWords = null;
-      if (hasAnyWordSync) {
-        const timedTokens = line.tokens.filter((t) => typeof t.startTime === "number");
-        if (timedTokens.length > 0) {
-          // Trim trailing whitespace on final word so display matches lineText cleanly.
-          const cloned = line.tokens.map((t) => ({ ...t }));
-          if (cloned.length > 0) {
-            cloned[0].word = cloned[0].word.replace(/^\s+/, "");
-            cloned[cloned.length - 1].word = cloned[cloned.length - 1].word.replace(/\s+$/, "");
-          }
+      const normalizedWords = hasAnyWordSync
+        ? normalizeTokensToWords(line.tokens, line.lineStart, resolvedEnd, line.lineText, true, line.isBackground)
+        : null;
 
-          normalizedWords = [];
-          for (let w = 0; w < cloned.length; w++) {
-            const token = cloned[w];
-            if (!token.word) continue;
-            const prevEnd = normalizedWords.length > 0 ? normalizedWords[normalizedWords.length - 1].endTime : line.lineStart;
-            const startTime = typeof token.startTime === "number" ? Math.max(0, token.startTime) : prevEnd;
-
-            let nextStart = null;
-            for (let k = w + 1; k < cloned.length; k++) {
-              if (typeof cloned[k].startTime === "number") {
-                nextStart = cloned[k].startTime;
-                break;
-              }
-            }
-
-            let endTime = typeof token.endTime === "number" ? token.endTime : nextStart ?? resolvedEnd;
-            if (endTime < startTime) endTime = startTime;
-
-            normalizedWords.push({
-              word: token.word,
-              startTime,
-              endTime,
-              time: Math.max(0, endTime - startTime),
-            });
-          }
-        }
-
-        if (!normalizedWords || normalizedWords.length === 0) {
-          normalizedWords = [
-            {
-              word: line.lineText,
-              startTime: line.lineStart,
-              endTime: resolvedEnd,
-              time: Math.max(0, resolvedEnd - line.lineStart),
-            },
-          ];
-        }
+      let bgVocal = null;
+      if (line.bgData) {
+        const bgTimed = line.bgData.tokens.filter((t) => typeof t.startTime === "number");
+        const bgStart = bgTimed.length > 0 ? bgTimed[0].startTime : line.lineStart;
+        const bgMaxEnd = bgTimed.reduce(
+          (mx, t) => Math.max(mx, t.endTime ?? t.startTime ?? bgStart),
+          bgStart
+        );
+        const bgEnd = Math.max(bgStart, bgTimed.length > 0 ? bgMaxEnd : resolvedEnd);
+        const bgWords = line.bgData.hasTimedWords
+          ? normalizeTokensToWords(line.bgData.tokens, bgStart, bgEnd, line.bgData.text, false, true)
+          : null;
+        bgVocal = {
+          text: line.bgData.text,
+          startTime: bgStart,
+          endTime: bgEnd,
+          ...(bgWords?.length ? { words: bgWords } : {}),
+        };
       }
+
+      const vocalMeta = {
+        ...(line.performer ? { performer: line.performer } : {}),
+        ...(line.agent ? { agent: line.agent } : {}),
+        ...(line.agentType ? { agentType: line.agentType } : {}),
+        ...(line.isBackground ? { isBackground: true } : {}),
+        ...(bgVocal ? { bgVocal } : {}),
+      };
 
       synced.push({
         text: line.lineText,
@@ -400,6 +496,7 @@ const TTMLParser = (() => {
         startTime: line.lineStart,
         endTime: resolvedEnd,
         ...(normalizedWords ? { words: normalizedWords } : {}),
+        ...vocalMeta,
       });
 
       if (karaoke) {
@@ -409,12 +506,14 @@ const TTMLParser = (() => {
           text: normalizedWords,
           words: normalizedWords,
           originalText: line.lineText,
+          ...vocalMeta,
         });
       }
 
       unsynced.push({
         text: line.lineText,
         originalText: line.lineText,
+        ...vocalMeta,
       });
     }
 

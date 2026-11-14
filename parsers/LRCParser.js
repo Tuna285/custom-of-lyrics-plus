@@ -72,12 +72,32 @@ const LRCParser = {
             return karaokeLine;
         }
 
+        const extractVoiceTag = (raw) => {
+            if (typeof raw !== "string") return { text: raw || "", meta: {} };
+            const match = raw.match(/^(v\d+|bg)\s*:\s+(.+)$/i);
+            if (!match) return { text: raw, meta: {} };
+            const tag = match[1].toLowerCase();
+            const rest = match[2].trim();
+            if (tag === "bg") {
+                return { text: rest, meta: { isBackground: true } };
+            }
+            return {
+                text: rest,
+                meta: {
+                    agent: tag,
+                    agentType: tag === "v1000" ? "group" : "person",
+                },
+            };
+        };
+
         for (const [i, line] of lines.entries()) {
             const timeMatch = line.match(syncedTimestamp);
             const time = timeMatch?.[1];
             // Use shared regex to remove ALL timestamps from the text content
-            let lyricContent = line.replace(TIMESTAMP_CLEAN_RE, "").trim();
-            const lyric = lyricContent.replaceAll(/<([0-9:.]+)>/g, "").trim();
+            const strippedContent = line.replace(TIMESTAMP_CLEAN_RE, "").trim();
+            const { text: voiceTrimmedContent, meta: voiceMeta } = extractVoiceTag(strippedContent);
+            let lyricContent = voiceTrimmedContent;
+            const lyric = voiceTrimmedContent.replaceAll(/<([0-9:.]+)>/g, "").trim();
             const ms = time ? timestampToMs(time) : NaN;
 
             let karaokeWords = null;
@@ -97,6 +117,7 @@ const LRCParser = {
                         startTime: ms,
                         ...(typeof lastEnd === "number" && lastEnd >= ms ? { endTime: lastEnd } : {}),
                         originalText: lyric || "♪",
+                        ...voiceMeta,
                     });
                 }
             }
@@ -107,9 +128,10 @@ const LRCParser = {
                     startTime: ms,
                     originalText: lyric || "♪",
                     ...(karaokeWords ? { words: karaokeWords } : {}),
+                    ...voiceMeta,
                 });
             }
-            unsynced.push({ text: lyric || "♪", originalText: lyric || "♪" });
+            unsynced.push({ text: lyric || "♪", originalText: lyric || "♪", ...voiceMeta });
         }
 
         // Sort lyrics by time to prevent order issues

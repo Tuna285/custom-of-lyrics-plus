@@ -1270,7 +1270,21 @@ window.LyricsPlus.TranslationCoordinator = {
 	_reattachTiming(self, target, source) {
 		if (!Array.isArray(target)) return target;
 		if (!Array.isArray(source) || source.length !== target.length) return target;
-		const needsRepair = target.some(l => l && (typeof l.startTime !== "number" || !isFinite(l.startTime)));
+		const needsRepair = target.some((l, i) => {
+			if (!l) return false;
+			if (typeof l.startTime !== "number" || !isFinite(l.startTime)) return true;
+			const src = source[i];
+			return Boolean(
+				src && (
+					(!l.words && src.words) ||
+					(!l.performer && src.performer) ||
+					(!l.agent && src.agent) ||
+					(!l.agentType && src.agentType) ||
+					(!l.isBackground && src.isBackground) ||
+					(!l.bgVocal && src.bgVocal)
+				)
+			);
+		});
 		if (!needsRepair) return target;
 		return target.map((line, i) => {
 			const src = source[i];
@@ -1285,6 +1299,12 @@ window.LyricsPlus.TranslationCoordinator = {
 				endTime: (typeof line?.endTime === "number" && isFinite(line.endTime))
 					? line.endTime
 					: (isFinite(srcEnd) ? srcEnd : src.endTime),
+				...(line?.words ? {} : (src.words ? { words: src.words } : {})),
+				...(line?.performer ? {} : (src.performer ? { performer: src.performer } : {})),
+				...(line?.agent ? {} : (src.agent ? { agent: src.agent } : {})),
+				...(line?.agentType ? {} : (src.agentType ? { agentType: src.agentType } : {})),
+				...(line?.isBackground ? {} : (src.isBackground ? { isBackground: true } : {})),
+				...(line?.bgVocal ? {} : (src.bgVocal ? { bgVocal: src.bgVocal } : {})),
 			};
 		});
 	},

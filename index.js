@@ -475,6 +475,10 @@ class LyricsContainer extends react.Component {
 					...(typeof line.endTime === "number" ? { endTime: line.endTime } : {}),
 					...(words ? { words } : {}),
 					...(line.performer ? { performer: line.performer } : {}),
+					...(line.agent ? { agent: line.agent } : {}),
+					...(line.agentType ? { agentType: line.agentType } : {}),
+					...(line.isBackground ? { isBackground: true } : {}),
+					...(line.bgVocal ? { bgVocal: line.bgVocal } : {}),
 				};
 			});
 		}
@@ -868,7 +872,21 @@ class LyricsContainer extends react.Component {
 	_reattachTiming(target, source) {
 		if (!Array.isArray(target)) return target;
 		if (!Array.isArray(source) || source.length !== target.length) return target;
-		const needsRepair = target.some((l, i) => l && (typeof l.startTime !== "number" || !isFinite(l.startTime) || (!l.words && source[i]?.words)));
+		const needsRepair = target.some((l, i) => {
+			if (!l) return false;
+			if (typeof l.startTime !== "number" || !isFinite(l.startTime)) return true;
+			const src = source[i];
+			return Boolean(
+				src && (
+					(!l.words && src.words) ||
+					(!l.performer && src.performer) ||
+					(!l.agent && src.agent) ||
+					(!l.agentType && src.agentType) ||
+					(!l.isBackground && src.isBackground) ||
+					(!l.bgVocal && src.bgVocal)
+				)
+			);
+		});
 		if (!needsRepair) return target;
 		return target.map((line, i) => {
 			const src = source[i];
@@ -884,6 +902,11 @@ class LyricsContainer extends react.Component {
 					? line.endTime
 					: (isFinite(srcEnd) ? srcEnd : src.endTime),
 				...(!line?.words && src.words ? { words: src.words } : {}),
+				...(!line?.performer && src.performer ? { performer: src.performer } : {}),
+				...(!line?.agent && src.agent ? { agent: src.agent } : {}),
+				...(!line?.agentType && src.agentType ? { agentType: src.agentType } : {}),
+				...(!line?.isBackground && src.isBackground ? { isBackground: true } : {}),
+				...(!line?.bgVocal && src.bgVocal ? { bgVocal: src.bgVocal } : {}),
 			};
 		});
 	}

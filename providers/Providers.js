@@ -91,6 +91,11 @@ const Providers = {
 						? {
 								...line,
 								words: matched.words,
+								...(line.performer || !matched.performer ? {} : { performer: matched.performer }),
+								...(line.agent || !matched.agent ? {} : { agent: matched.agent }),
+								...(line.agentType || !matched.agentType ? {} : { agentType: matched.agentType }),
+								...(line.isBackground || !matched.isBackground ? {} : { isBackground: true }),
+								...(line.bgVocal || !matched.bgVocal ? {} : { bgVocal: matched.bgVocal }),
 								...(typeof line.endTime !== "number" && typeof matched.endTime === "number"
 									? { endTime: matched.endTime }
 									: {}),
@@ -106,6 +111,10 @@ const Providers = {
 							...(typeof line.endTime === "number" ? { endTime: line.endTime } : {}),
 							words: line.words || line.text,
 							...(line.performer ? { performer: line.performer } : {}),
+							...(line.agent ? { agent: line.agent } : {}),
+							...(line.agentType ? { agentType: line.agentType } : {}),
+							...(line.isBackground ? { isBackground: true } : {}),
+							...(line.bgVocal ? { bgVocal: line.bgVocal } : {}),
 						}))
 					: null);
 		if (synced) {
