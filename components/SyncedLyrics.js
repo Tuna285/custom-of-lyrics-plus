@@ -251,9 +251,7 @@ const getIdlingTiming = (startTime, nextLineStartTime, pos) => {
     };
 };
 
-const KARAOKE_LINE_END_HOLD_MS = 100;
-const KARAOKE_LONG_GAP_THRESHOLD_MS = 2800;
-const KARAOKE_LONG_GAP_LEAD_MS = 650;
+const KARAOKE_SCROLL_LEAD_MS = 100;
 
 const getKaraokeLineEndTime = (line) => {
     const words = Array.isArray(line?.words) && line.words.length > 0 ? line.words : null;
@@ -266,11 +264,24 @@ const getKaraokeLineEndTime = (line) => {
     return Number.isFinite(line?.endTime) ? line.endTime : null;
 };
 
+const getNextTimedLineStart = (lines, index) => {
+    if (!Array.isArray(lines)) return undefined;
+    for (let i = index + 1; i < lines.length; i++) {
+        const candidate = lines[i];
+        if (isEmptySpacerLine(candidate)) continue;
+        if (Number.isFinite(candidate?.startTime)) {
+            return candidate.startTime;
+        }
+        return undefined;
+    }
+    return undefined;
+};
+
 const evaluateSyncState = (lines, pos, minActiveIndex = 0) => {
     let activeLineIndex = findActiveLineIndex(lines, pos, minActiveIndex);
     let activeLine = lines[activeLineIndex];
 
-    // Advance early after a karaoke line's final word finishes to eliminate dead pause before scrolling
+    // Hold the finished karaoke line cleanly at center; only start scrolling a brief lead before the next sung line starts
     const lineEnd = getKaraokeLineEndTime(activeLine);
     const nextLine = lines[activeLineIndex + 1];
     if (
@@ -282,10 +293,7 @@ const evaluateSyncState = (lines, pos, minActiveIndex = 0) => {
         Number.isFinite(nextLine.startTime) &&
         nextLine.startTime > lineEnd
     ) {
-        const gap = nextLine.startTime - lineEnd;
-        const switchAt = gap <= KARAOKE_LONG_GAP_THRESHOLD_MS
-            ? lineEnd + KARAOKE_LINE_END_HOLD_MS
-            : Math.max(lineEnd + KARAOKE_LINE_END_HOLD_MS, nextLine.startTime - KARAOKE_LONG_GAP_LEAD_MS);
+        const switchAt = Math.max(lineEnd, nextLine.startTime - KARAOKE_SCROLL_LEAD_MS);
         if (pos >= switchAt) {
             activeLineIndex += 1;
             activeLine = nextLine;
@@ -467,10 +475,10 @@ const computeCenteredScrollTop = (containerHeight, elementTop, elementHeight, po
 };
 
 const AUTO_SNAP_DELAY_MS = 2500;
-const SPRING_OMEGA = 7.2;
+const SPRING_OMEGA = 11.2;
 const SPRING_SETTLE_EPSILON = 0.25;
 const SPRING_VELOCITY_EPSILON = 5;
-const SPRING_MAX_DURATION_SEC = 1.6;
+const SPRING_MAX_DURATION_SEC = 1.2;
 
 const getBlurTier = (distance) => Math.min(3, Math.abs(distance || 0));
 
@@ -961,6 +969,7 @@ const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, i
                                               text: mainText,
                                               startTime,
                                               endTime,
+                                              nextLineStartTime: getNextTimedLineStart(lyricWithEmptyLines, i),
                                               isActive,
                                           })
                                 );
@@ -1145,6 +1154,7 @@ const SyncedExpandedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copy
                                       text: mainText,
                                       startTime,
                                       endTime,
+                                      nextLineStartTime: getNextTimedLineStart(padded, i),
                                       isActive,
                                   })
                         );

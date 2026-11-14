@@ -824,6 +824,11 @@ div.lyrics-tabBar-headerItemLink {
   margin-inline-start: 0;
 }
 
+.lyrics-lyricsContainer-SyncedLyrics .lyrics-lyricsContainer-LyricsLine.lyrics-lyricsContainer-LyricsLine-karaoke:not(.lyrics-lyricsContainer-LyricsLine-paddingLine),
+.lyrics-lyricsContainer-UnsyncedLyricsPage.is-synced .lyrics-lyricsContainer-LyricsLine.lyrics-lyricsContainer-LyricsLine-karaoke:not(.lyrics-lyricsContainer-LyricsLine-paddingLine) {
+  opacity: 1;
+}
+
 .lyrics-lyricsContainer-SyncedLyrics .lyrics-lyricsContainer-LyricsLine.lyrics-lyricsContainer-LyricsLine-karaoke,
 .lyrics-lyricsContainer-SyncedLyrics .lyrics-lyricsContainer-LyricsLine.lyrics-lyricsContainer-LyricsLine-karaoke.lyrics-lyricsContainer-LyricsLine-active,
 .lyrics-lyricsContainer-UnsyncedLyricsPage.is-synced .lyrics-lyricsContainer-LyricsLine.lyrics-lyricsContainer-LyricsLine-karaoke,
@@ -832,9 +837,10 @@ div.lyrics-tabBar-headerItemLink {
   text-shadow: none;
 }
 
-.lyrics-lyricsContainer-SyncedLyrics .lyrics-lyricsContainer-LyricsLine.lyrics-lyricsContainer-LyricsLine-karaoke.lyrics-lyricsContainer-LyricsLine-active,
-.lyrics-lyricsContainer-UnsyncedLyricsPage.is-synced .lyrics-lyricsContainer-LyricsLine.lyrics-lyricsContainer-LyricsLine-karaoke.lyrics-lyricsContainer-LyricsLine-active {
-  opacity: 1;
+.lyrics-lyricsContainer-Karaoke-LineFallback {
+  display: inline-block;
+  color: var(--lyrics-color-active);
+  opacity: var(--karaoke-line-alpha, 1);
 }
 
 .lyrics-lyricsContainer-Karaoke-Word {
@@ -844,35 +850,34 @@ div.lyrics-tabBar-headerItemLink {
   --word-lift: 0em;
   --word-scale: 1;
   --word-glow-alpha: 0;
-  --karaoke-unsung-alpha: 0.30;
+  --karaoke-line-alpha: 1;
+  --karaoke-unsung-alpha: 0.38;
   display: inline-block;
   vertical-align: baseline;
   white-space: pre-wrap;
   color: var(--lyrics-color-active);
   -webkit-text-fill-color: currentColor;
-  padding: 0.38em 0.06em;
-  margin: -0.38em -0.06em;
-  border-radius: 0.12em;
+  opacity: var(--karaoke-line-alpha, 1);
+  padding: 0.24em 0;
+  margin: -0.24em 0;
   -webkit-mask-image: linear-gradient(
     90deg,
     #000 0%,
     #000 var(--word-mask-start, 0%),
-    rgba(0, 0, 0, var(--karaoke-unsung-alpha, 0.30)) var(--word-mask-end, 0%),
-    rgba(0, 0, 0, var(--karaoke-unsung-alpha, 0.30)) 100%
+    rgba(0, 0, 0, var(--karaoke-unsung-alpha, 0.38)) var(--word-mask-end, 0%),
+    rgba(0, 0, 0, var(--karaoke-unsung-alpha, 0.38)) 100%
   );
   mask-image: linear-gradient(
     90deg,
     #000 0%,
     #000 var(--word-mask-start, 0%),
-    rgba(0, 0, 0, var(--karaoke-unsung-alpha, 0.30)) var(--word-mask-end, 0%),
-    rgba(0, 0, 0, var(--karaoke-unsung-alpha, 0.30)) 100%
+    rgba(0, 0, 0, var(--karaoke-unsung-alpha, 0.38)) var(--word-mask-end, 0%),
+    rgba(0, 0, 0, var(--karaoke-unsung-alpha, 0.38)) 100%
   );
   transform: translate3d(0, var(--word-lift, 0em), 0) scale(var(--word-scale, 1));
-  transform-origin: center 65%;
-  text-shadow:
-    0 0 0.42em rgba(255, 255, 255, var(--word-glow-alpha, 0)),
-    0 2px 6px rgba(0, 0, 0, calc(var(--word-glow-alpha, 0) * 0.45));
-  will-change: transform, -webkit-mask-image, mask-image, text-shadow;
+  transform-origin: center 75%;
+  text-shadow: none;
+  will-change: transform;
 }
 
 .lyrics-lyricsContainer-Karaoke-Word ruby,
@@ -888,15 +893,14 @@ div.lyrics-tabBar-headerItemLink {
   --word-mask-end: 100%;
 }
 
-.lyrics-lyricsContainer-LyricsContainer.video-bg-active .lyrics-lyricsContainer-Karaoke-Word {
-  --karaoke-unsung-alpha: 0.42;
-  text-shadow:
-    0 1px 5px rgba(0, 0, 0, 0.65),
-    0 0 0.36em rgba(255, 255, 255, calc(var(--word-glow-alpha, 0) * 0.75));
+.lyrics-lyricsContainer-LyricsContainer.video-bg-active .lyrics-lyricsContainer-Karaoke-Word,
+.lyrics-lyricsContainer-LyricsContainer.video-bg-active .lyrics-lyricsContainer-Karaoke-LineFallback {
+  --karaoke-unsung-alpha: 0.48;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.65);
 }
 
 .lyrics-lyricsContainer-LyricsContainer.video-bg-active .lyrics-lyricsContainer-Karaoke-Word.is-current {
-  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.85));
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.78);
 }
 
 .lyrics-lyricsContainer-Karaoke-WordActive {

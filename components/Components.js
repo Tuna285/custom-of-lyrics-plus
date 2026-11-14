@@ -352,9 +352,9 @@ const resolveKaraokeDisplayTokens = (tokens, textProp, lineStartTime = 0, lineEn
         const duration = Math.max(0, lastEnd - firstStart);
         if (hasRuby) {
             const sanitized = typeof Utils !== "undefined" && Utils?.rubyTextToHTML ? Utils.rubyTextToHTML(textProp) : textProp;
-            return [{ word: propNorm, html: sanitized, isHtml: true, wordStart: firstStart, wordEnd: lastEnd, duration }];
+            return [{ word: propNorm, html: sanitized, isHtml: true, isLineFallback: true, wordStart: firstStart, wordEnd: lastEnd, duration }];
         }
-        return [{ word: stripTagsPlain(textProp), isHtml: false, wordStart: firstStart, wordEnd: lastEnd, duration }];
+        return [{ word: stripTagsPlain(textProp), isHtml: false, isLineFallback: true, wordStart: firstStart, wordEnd: lastEnd, duration }];
     }
 
     if (!hasRuby) {
@@ -440,11 +440,72 @@ const resolveKaraokeDisplayTokens = (tokens, textProp, lineStartTime = 0, lineEn
     return out;
 };
 
-const KARAOKE_SETTLE_TAIL_MS = 220;
+const KARAOKE_SETTLE_TAIL_MS = 260;
+const KARAOKE_LINE_RELEASE_MS = 340;
+const KARAOKE_REST_LIFT_EM = -0.032;
+const KARAOKE_PEAK_LIFT_EM = -0.068;
+const KARAOKE_PEAK_SCALE = 1.016;
 
 const countVisibleGlyphs = (str) => Array.from(String(str || "").replace(/\s+/g, "")).length || 1;
 
-const computeWordState = (pos, wordStart, wordEnd, glyphCount = 1) => {
+const extendKaraokeFinalWord = (tokens, lineEndTime, nextLineStartTime) => {
+    if (!Array.isArray(tokens) || tokens.length === 0) return tokens;
+    if (tokens.length === 1 && tokens[0].isLineFallback) return tokens;
+
+    const lastIdx = tokens.length - 1;
+    const last = tokens[lastIdx];
+    const rawEnd = last.wordEnd;
+    if (!Number.isFinite(rawEnd)) return tokens;
+
+    const nextStart = Number.isFinite(Number(nextLineStartTime)) ? Number(nextLineStartTime) : null;
+    const declaredEnd = Number.isFinite(Number(lineEndTime)) ? Number(lineEndTime) : null;
+    let extendedEnd = rawEnd;
+
+    if (nextStart !== null && nextStart > rawEnd) {
+        const gap = nextStart - rawEnd;
+        const maxAllowedEnd = Math.max(rawEnd, nextStart - (gap >= 450 ? 280 : 90));
+        const declaredCap = declaredEnd !== null && declaredEnd > rawEnd
+            ? Math.min(declaredEnd, Math.max(rawEnd, nextStart - 90))
+            : rawEnd;
+        const rawDur = Math.max(0, rawEnd - last.wordStart);
+        const sustainAdd = rawDur < 900
+            ? (gap <= 1000 ? Math.min(gap * 0.72, 700) : Math.min(gap * 0.42, 700))
+            : Math.min(gap * 0.25, 240);
+        extendedEnd = Math.min(maxAllowedEnd, Math.max(rawEnd, declaredCap, Math.round(rawEnd + sustainAdd)));
+    } else if (nextStart === null && declaredEnd !== null && declaredEnd > rawEnd) {
+        extendedEnd = Math.min(declaredEnd, rawEnd + 700);
+    }
+
+    if (extendedEnd <= rawEnd) return tokens;
+
+    const out = tokens.slice();
+    out[lastIdx] = {
+        ...last,
+        wordEnd: extendedEnd,
+        duration: Math.max(0, extendedEnd - last.wordStart),
+    };
+    return out;
+};
+
+const computeLineRelease = (pos, tokens, nextLineStartTime) => {
+    if (!Array.isArray(tokens) || tokens.length === 0) {
+        return { lineRelease: 0, lineAlpha: "1.000" };
+    }
+    const effectiveLineEnd = tokens[tokens.length - 1].wordEnd;
+    const nextStart = Number.isFinite(Number(nextLineStartTime)) ? Number(nextLineStartTime) : null;
+    const gapAfterLine = nextStart !== null ? nextStart - effectiveLineEnd : 0;
+    if (!Number.isFinite(effectiveLineEnd) || gapAfterLine <= 140 || pos <= effectiveLineEnd) {
+        return { lineRelease: 0, lineAlpha: "1.000" };
+    }
+    const t = Math.min(1, Math.max(0, (pos - effectiveLineEnd) / KARAOKE_LINE_RELEASE_MS));
+    const lineRelease = 0.5 * (1 - Math.cos(Math.PI * t));
+    return {
+        lineRelease,
+        lineAlpha: (1 - 0.42 * lineRelease).toFixed(3),
+    };
+};
+
+const computeWordState = (pos, wordStart, wordEnd, glyphCount = 1, lineRelease = 0) => {
     const dur = wordEnd - wordStart;
     let progress;
     if (pos < wordStart) {
@@ -455,7 +516,7 @@ const computeWordState = (pos, wordStart, wordEnd, glyphCount = 1) => {
         progress = (pos - wordStart) / dur;
     }
 
-    const fadePct = Math.min(28, Math.max(12, Math.round(36 / Math.max(1, glyphCount))));
+    const fadePct = Math.min(34, Math.max(18, Math.round(44 / Math.max(1, glyphCount))));
     const maskEnd = progress * (100 + fadePct);
     const maskStart = maskEnd - fadePct;
 
@@ -464,19 +525,24 @@ const computeWordState = (pos, wordStart, wordEnd, glyphCount = 1) => {
     const isCurrent = pos >= wordStart && pos < wordEnd;
     const isSung = pos >= wordEnd;
 
-    let vocalEnv = 0;
+    let rawLift = 0;
+    let rawScale = 1;
     if (isCurrent) {
-        const riseWindow = Math.min(115, Math.max(35, dur * 0.38));
-        vocalEnv = Math.sin(Math.min(1, elapsed / riseWindow) * (Math.PI / 2));
-    } else if (isSung && pos < wordEnd + KARAOKE_SETTLE_TAIL_MS) {
-        const tOut = Math.min(1, (pos - wordEnd) / KARAOKE_SETTLE_TAIL_MS);
-        vocalEnv = 0.5 * (1 + Math.cos(Math.PI * tOut));
+        const riseWindow = Math.min(180, Math.max(70, dur * 0.5));
+        const u = Math.min(1, Math.max(0, elapsed / riseWindow));
+        const attack = 1 - Math.pow(1 - u, 3);
+        rawLift = KARAOKE_PEAK_LIFT_EM * attack;
+        rawScale = 1 + (KARAOKE_PEAK_SCALE - 1) * attack;
+    } else if (isSung) {
+        const tSettle = Math.min(1, Math.max(0, (pos - wordEnd) / KARAOKE_SETTLE_TAIL_MS));
+        const smooth = 0.5 * (1 - Math.cos(Math.PI * tSettle));
+        rawLift = KARAOKE_PEAK_LIFT_EM + (KARAOKE_REST_LIFT_EM - KARAOKE_PEAK_LIFT_EM) * smooth;
+        rawScale = 1 + (KARAOKE_PEAK_SCALE - 1) * (1 - smooth);
     }
 
-    const holdBoost = Math.min(1.25, 1 + Math.max(0, dur - 350) / 1400);
-    const liftNum = -0.115 * holdBoost * vocalEnv;
-    const scaleNum = 1 + 0.068 * holdBoost * vocalEnv;
-    const glowAlphaNum = isStarted ? 0.06 + 0.46 * holdBoost * vocalEnv : 0;
+    const releaseFactor = 1 - Math.min(1, Math.max(0, lineRelease));
+    const liftNum = rawLift * releaseFactor;
+    const scaleNum = 1 + (rawScale - 1) * releaseFactor;
 
     return {
         progressPct: `${(progress * 100).toFixed(2)}%`,
@@ -484,17 +550,17 @@ const computeWordState = (pos, wordStart, wordEnd, glyphCount = 1) => {
         maskEndPct: `${Math.min(100, Math.max(0, maskEnd)).toFixed(2)}%`,
         liftEm: `${(Math.abs(liftNum) < 1e-6 ? 0 : liftNum).toFixed(4)}em`,
         scale: scaleNum.toFixed(4),
-        glowAlpha: glowAlphaNum.toFixed(3),
+        glowAlpha: "0.000",
         isStarted,
         isCurrent,
         isSung,
     };
 };
 
-const getKaraokeTokenAppearance = (token, pos) => {
+const getKaraokeTokenAppearance = (token, pos, lineRelease = 0) => {
     const hasVisibleChar = /\S/.test(token.word || "");
     const glyphCount = hasVisibleChar ? countVisibleGlyphs(token.word) : 1;
-    const state = computeWordState(pos, token.wordStart, token.wordEnd, glyphCount);
+    const state = computeWordState(pos, token.wordStart, token.wordEnd, glyphCount, lineRelease);
     const isActiveCurrent = hasVisibleChar && state.isCurrent;
     const isActiveSung = hasVisibleChar && state.isSung;
     const className = [
@@ -516,17 +582,63 @@ const getKaraokeTokenAppearance = (token, pos) => {
     };
 };
 
-const KaraokeActiveLine = ({ tokens, lineKey }) => {
+const renderKaraokeTokens = ({ tokens, pos, nextLineStartTime, keyPrefix = "", wordRefs = null }) => {
+    const { lineRelease, lineAlpha } = computeLineRelease(pos, tokens, nextLineStartTime);
+    if (tokens.length === 1 && tokens[0]?.isLineFallback) {
+        const fallbackToken = tokens[0];
+        return react.createElement(
+            "span",
+            {
+                key: `${keyPrefix}fallback`,
+                ...(wordRefs ? { ref: (el) => { wordRefs.current[0] = el; } } : {}),
+                className: "lyrics-lyricsContainer-Karaoke-LineFallback",
+                style: { "--karaoke-line-alpha": lineAlpha },
+                ...(fallbackToken.isHtml ? { dangerouslySetInnerHTML: { __html: fallbackToken.html } } : {}),
+            },
+            fallbackToken.isHtml ? null : fallbackToken.word
+        );
+    }
+
+    return tokens.map((token, index) => {
+        const { state, className } = getKaraokeTokenAppearance(token, pos, lineRelease);
+        return react.createElement(
+            "span",
+            {
+                key: `${keyPrefix}${index}`,
+                ...(wordRefs ? { ref: (el) => { wordRefs.current[index] = el; } } : {}),
+                className,
+                style: {
+                    "--word-progress": state.progressPct,
+                    "--word-mask-start": state.maskStartPct,
+                    "--word-mask-end": state.maskEndPct,
+                    "--word-lift": state.liftEm,
+                    "--word-scale": state.scale,
+                    "--word-glow-alpha": state.glowAlpha,
+                    "--karaoke-line-alpha": lineAlpha,
+                    "--word-duration": `${token.duration}ms`,
+                },
+                ...(token.isHtml ? { dangerouslySetInnerHTML: { __html: token.html } } : {}),
+            },
+            token.isHtml ? null : token.word
+        );
+    });
+};
+
+const KaraokeActiveLine = ({ tokens, lineKey, nextLineStartTime }) => {
     const wordRefs = useRef([]);
     const lastPosRef = useRef(null);
+    const isLineFallback = tokens.length === 1 && Boolean(tokens[0]?.isLineFallback);
 
     const syncWords = useCallback((pos) => {
+        const { lineRelease, lineAlpha } = computeLineRelease(pos, tokens, nextLineStartTime);
         wordRefs.current.length = tokens.length;
         for (let i = 0; i < tokens.length; i++) {
             const el = wordRefs.current[i];
             const token = tokens[i];
             if (!el || !token) continue;
-            const { state, isActiveCurrent, isActiveSung } = getKaraokeTokenAppearance(token, pos);
+            el.style.setProperty("--karaoke-line-alpha", lineAlpha);
+            if (isLineFallback) continue;
+            const { state, isActiveCurrent, isActiveSung } = getKaraokeTokenAppearance(token, pos, lineRelease);
             el.style.setProperty("--word-progress", state.progressPct);
             el.style.setProperty("--word-mask-start", state.maskStartPct);
             el.style.setProperty("--word-mask-end", state.maskEndPct);
@@ -537,7 +649,7 @@ const KaraokeActiveLine = ({ tokens, lineKey }) => {
             el.classList.toggle("is-current", isActiveCurrent);
             el.classList.toggle("is-sung", isActiveSung);
         }
-    }, [tokens]);
+    }, [tokens, nextLineStartTime, isLineFallback]);
 
     react.useLayoutEffect(() => {
         const pos = getSyncedPlaybackPosition();
@@ -553,39 +665,21 @@ const KaraokeActiveLine = ({ tokens, lineKey }) => {
         syncWords(nextPos);
     }, true);
 
-    const initialPos = getSyncedPlaybackPosition();
-    return tokens.map((token, index) => {
-        const { state, className } = getKaraokeTokenAppearance(token, initialPos);
-
-        return react.createElement(
-            "span",
-            {
-                key: `${lineKey || 0}-${index}`,
-                ref: (el) => {
-                    wordRefs.current[index] = el;
-                },
-                className,
-                style: {
-                    "--word-progress": state.progressPct,
-                    "--word-mask-start": state.maskStartPct,
-                    "--word-mask-end": state.maskEndPct,
-                    "--word-lift": state.liftEm,
-                    "--word-scale": state.scale,
-                    "--word-glow-alpha": state.glowAlpha,
-                    "--word-duration": `${token.duration}ms`,
-                },
-                ...(token.isHtml ? { dangerouslySetInnerHTML: { __html: token.html } } : {}),
-            },
-            token.isHtml ? null : token.word
-        );
+    return renderKaraokeTokens({
+        tokens,
+        pos: getSyncedPlaybackPosition(),
+        nextLineStartTime,
+        keyPrefix: `${lineKey || 0}-`,
+        wordRefs,
     });
 };
 
-const KaraokeLine = ({ words, text, isActive, position, startTime, endTime }) => {
+const KaraokeLine = ({ words, text, isActive, position, startTime, endTime, nextLineStartTime }) => {
     const displayTokens = useMemo(() => {
         const normalized = normalizeKaraokeWords(words, text, startTime, endTime);
-        return resolveKaraokeDisplayTokens(normalized, text, startTime, endTime);
-    }, [words, text, startTime, endTime]);
+        const resolved = resolveKaraokeDisplayTokens(normalized, text, startTime, endTime);
+        return extendKaraokeFinalWord(resolved, endTime, nextLineStartTime);
+    }, [words, text, startTime, endTime, nextLineStartTime]);
 
     if (!isActive) {
         if (typeof text === "string") {
@@ -599,32 +693,17 @@ const KaraokeLine = ({ words, text, isActive, position, startTime, endTime }) =>
     }
 
     if (typeof position === "number") {
-        return displayTokens.map((token, index) => {
-            const { state, className } = getKaraokeTokenAppearance(token, position);
-            return react.createElement(
-                "span",
-                {
-                    key: index,
-                    className,
-                    style: {
-                        "--word-progress": state.progressPct,
-                        "--word-mask-start": state.maskStartPct,
-                        "--word-mask-end": state.maskEndPct,
-                        "--word-lift": state.liftEm,
-                        "--word-scale": state.scale,
-                        "--word-glow-alpha": state.glowAlpha,
-                        "--word-duration": `${token.duration}ms`,
-                    },
-                    ...(token.isHtml ? { dangerouslySetInnerHTML: { __html: token.html } } : {}),
-                },
-                token.isHtml ? null : token.word
-            );
+        return renderKaraokeTokens({
+            tokens: displayTokens,
+            pos: position,
+            nextLineStartTime,
         });
     }
 
     return react.createElement(KaraokeActiveLine, {
         tokens: displayTokens,
         lineKey: `${startTime ?? 0}-${displayTokens.length}-${typeof text === "string" ? text.length : 0}`,
+        nextLineStartTime,
     });
 };
 
