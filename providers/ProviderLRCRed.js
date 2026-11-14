@@ -1,5 +1,15 @@
 const ProviderLRCRed = (() => {
   const baseURL = "https://lrc.red";
+  const yamlCache = new Map();
+  const MAX_YAML_CACHE = 60;
+
+  function setYamlCache(key, value) {
+    if (yamlCache.size >= MAX_YAML_CACHE) {
+      const oldestKey = yamlCache.keys().next().value;
+      if (oldestKey !== undefined) yamlCache.delete(oldestKey);
+    }
+    yamlCache.set(key, value);
+  }
 
   async function request(path) {
     const response = await fetch(`${baseURL}${path}`, {
@@ -113,11 +123,28 @@ const ProviderLRCRed = (() => {
 
   async function fetchLyricsByTrack(track, durationMs = 0) {
     if (!track?.isrc) return null;
-    const response = await request(`/s/${encodeURIComponent(track.isrc)}.lyricsfile.yaml`);
-    if (!response) return null;
-    const lyrics = await Lyricsfile.parseYaml(await response.text(), durationMs);
+    const cacheKey = track.isrc.toUpperCase();
+    let yamlText = yamlCache.get(cacheKey);
+    if (yamlText === undefined) {
+      const response = await request(`/s/${encodeURIComponent(track.isrc)}.lyricsfile.yaml`);
+      if (!response) {
+        setYamlCache(cacheKey, null);
+        return null;
+      }
+      yamlText = await response.text();
+      setYamlCache(cacheKey, yamlText);
+    }
+    if (!yamlText) return null;
+    const lyrics = await Lyricsfile.parseYaml(yamlText, durationMs);
     if (!lyrics?.unsynced?.length && !lyrics?.synced?.length && !lyrics?.karaoke?.length) return null;
-    return { ...lyrics, karaoke: lyrics.karaoke || null, provider: "lrc.red", copyright: null };
+    return {
+      ...lyrics,
+      karaoke: lyrics.karaoke?.length ? lyrics.karaoke : null,
+      synced: lyrics.synced?.length ? lyrics.synced : null,
+      unsynced: lyrics.unsynced?.length ? lyrics.unsynced : lyrics.synced || null,
+      provider: "lrc.red",
+      copyright: null,
+    };
   }
 
   async function findLyrics(info) {

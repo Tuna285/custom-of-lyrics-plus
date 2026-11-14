@@ -6,6 +6,16 @@ const ProviderAMLL = (() => {
   let indexEntriesCache = null;
   let indexLoadPromise = null;
   const missCache = new Set();
+  const ttmlCache = new Map();
+  const MAX_TTML_CACHE = 60;
+
+  function setTtmlCache(key, value) {
+    if (ttmlCache.size >= MAX_TTML_CACHE) {
+      const oldestKey = ttmlCache.keys().next().value;
+      if (oldestKey !== undefined) ttmlCache.delete(oldestKey);
+    }
+    ttmlCache.set(key, value);
+  }
 
   function normalizeText(str) {
     if (!str) return "";
@@ -165,18 +175,25 @@ const ProviderAMLL = (() => {
 
   async function fetchTtmlForMatch(match) {
     if (!match) return null;
+    const cacheKey = match.rawLyricFile || match.id;
+    if (cacheKey && ttmlCache.has(cacheKey)) {
+      return ttmlCache.get(cacheKey);
+    }
+    let text = null;
     if (match.rawLyricFile) {
       const encodedFile = match.rawLyricFile
         .split("/")
         .map((segment) => encodeURIComponent(segment))
         .join("/");
-      const text = await fetchTextWithFallback(`raw-lyrics/${encodedFile}`);
-      if (text) return text;
+      text = await fetchTextWithFallback(`raw-lyrics/${encodedFile}`);
     }
-    if (match.id) {
-      return await fetchTextWithFallback(`spotify-lyrics/${encodeURIComponent(match.id)}.ttml`);
+    if (!text && match.id) {
+      text = await fetchTextWithFallback(`spotify-lyrics/${encodeURIComponent(match.id)}.ttml`);
     }
-    return null;
+    if (cacheKey && text) {
+      setTtmlCache(cacheKey, text);
+    }
+    return text || null;
   }
 
   async function searchEntries(query, info = null, limit = 8) {

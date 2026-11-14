@@ -22,23 +22,43 @@ const ManualSearchModal = (() => {
         spotify: { name: "Spotify", color: "#1db954", bg: "rgba(29, 185, 84, 0.15)", border: "rgba(29, 185, 84, 0.35)", textColor: "#1ed760" },
     };
 
+    const classifyParsedLyrics = (parsed) => {
+        const hasWord = Boolean(parsed?.karaoke?.length);
+        const hasSynced = Boolean(parsed?.synced?.length || hasWord);
+        const hasLyrics = Boolean(hasSynced || parsed?.unsynced?.length);
+        return { hasLyrics, isSynced: hasSynced, isWordSynced: hasWord };
+    };
+
     const searchAMLL = async (query, info) => {
         if (typeof ProviderAMLL?.searchEntries !== "function") return [];
         try {
-            const entries = await ProviderAMLL.searchEntries(query, info, 8);
-            return (entries || []).map((entry) => ({
-                id: `amll_${entry.id}`,
-                title: entry.title || info?.title || entry.rawLyricFile || entry.id,
-                artist: entry.artist || info?.artist || "",
-                durationMs: 0,
-                provider: "amll",
-                providerName: PROVIDER_META.amll.name,
-                providerColor: PROVIDER_META.amll.textColor,
-                hasLyrics: true,
-                isSynced: true,
-                isWordSynced: true,
-                raw: entry,
-            }));
+            const entries = await ProviderAMLL.searchEntries(query, info, 6);
+            if (!entries?.length) return [];
+            const canVerify = typeof ProviderAMLL.fetchParsedByEntry === "function";
+            return await Promise.all(
+                entries.map(async (entry) => {
+                    let flags = { hasLyrics: undefined, isSynced: undefined, isWordSynced: false };
+                    let rawParsed = null;
+                    if (canVerify) {
+                        try {
+                            rawParsed = await ProviderAMLL.fetchParsedByEntry(entry, info?.duration || 0);
+                            flags = classifyParsedLyrics(rawParsed);
+                        } catch (_) {}
+                    }
+                    return {
+                        id: `amll_${entry.id}`,
+                        title: entry.title || info?.title || entry.rawLyricFile || entry.id,
+                        artist: entry.artist || info?.artist || "",
+                        durationMs: 0,
+                        provider: "amll",
+                        providerName: PROVIDER_META.amll.name,
+                        providerColor: PROVIDER_META.amll.textColor,
+                        ...flags,
+                        raw: entry,
+                        rawParsed,
+                    };
+                })
+            );
         } catch (e) {
             return [];
         }
@@ -47,23 +67,35 @@ const ManualSearchModal = (() => {
     const searchLRCRed = async (query, info) => {
         if (typeof ProviderLRCRed?.searchTracks !== "function") return [];
         try {
-            const tracks = await ProviderLRCRed.searchTracks(query, info, 8);
-            return (tracks || []).map((track, idx) => {
-                const key = track.isrc || `${track.title || ""}_${track.artist || ""}_${idx}`;
-                return {
-                    id: `lrcred_${key}`,
-                    title: track.title || track.name || info?.title || "",
-                    artist: track.artist || track.artistName || info?.artist || "",
-                    durationMs: (track.duration || 0) * 1000,
-                    provider: "lrcred",
-                    providerName: PROVIDER_META.lrcred.name,
-                    providerColor: PROVIDER_META.lrcred.textColor,
-                    hasLyrics: true,
-                    isSynced: true,
-                    isWordSynced: Boolean(track.has_word_sync ?? track.hasWordSync ?? true),
-                    raw: track,
-                };
-            });
+            const tracks = await ProviderLRCRed.searchTracks(query, info, 6);
+            if (!tracks?.length) return [];
+            const canVerify = typeof ProviderLRCRed.fetchLyricsByTrack === "function";
+            return await Promise.all(
+                tracks.map(async (track, idx) => {
+                    const key = track.isrc || `${track.title || ""}_${track.artist || ""}_${idx}`;
+                    const durationMs = (track.duration || 0) * 1000;
+                    let flags = { hasLyrics: undefined, isSynced: undefined, isWordSynced: false };
+                    let rawParsed = null;
+                    if (canVerify) {
+                        try {
+                            rawParsed = await ProviderLRCRed.fetchLyricsByTrack(track, durationMs);
+                            flags = classifyParsedLyrics(rawParsed);
+                        } catch (_) {}
+                    }
+                    return {
+                        id: `lrcred_${key}`,
+                        title: track.title || track.name || info?.title || "",
+                        artist: track.artist || track.artistName || info?.artist || "",
+                        durationMs,
+                        provider: "lrcred",
+                        providerName: PROVIDER_META.lrcred.name,
+                        providerColor: PROVIDER_META.lrcred.textColor,
+                        ...flags,
+                        raw: track,
+                        rawParsed,
+                    };
+                })
+            );
         } catch (e) {
             return [];
         }
@@ -137,10 +169,24 @@ const ManualSearchModal = (() => {
                 (typeof item?.syncedLyrics === "string" && /<\d{1,3}:\d{2}(?:[.:]\d+)?>/.test(item.syncedLyrics))
             );
             const sortedList = [...list].sort((a, b) => Number(hasWordLrc(b)) - Number(hasWordLrc(a)));
-            return sortedList.slice(0, 8).map(item => {
-                const hasWord = hasWordLrc(item);
-                const hasSynced = !!(item.syncedLyrics || item.lyricsfile);
-                const hasPlain = !!item.plainLyrics;
+            return await Promise.all(sortedList.slice(0, 8).map(async (item) => {
+                let hasWord = hasWordLrc(item);
+                let hasSynced = !!item.syncedLyrics;
+                let hasPlain = !!item.plainLyrics;
+                let rawParsed = null;
+                if (item.lyricsfile && typeof Lyricsfile?.parseYaml === "function") {
+                    try {
+                        rawParsed = await Lyricsfile.parseYaml(item.lyricsfile, (item.duration || 0) * 1000);
+                        const flags = classifyParsedLyrics(rawParsed);
+                        hasWord = flags.isWordSynced || /<\d{1,3}:\d{2}(?:[.:]\d+)?>/.test(item.syncedLyrics || "");
+                        hasSynced = flags.isSynced || hasSynced;
+                        hasPlain = flags.hasLyrics || hasPlain;
+                    } catch (_) {
+                        hasSynced = hasSynced || Boolean(item.lyricsfile);
+                    }
+                } else if (item.lyricsfile) {
+                    hasSynced = true;
+                }
                 return {
                     id: `lrclib_${item.id}`,
                     title: item.trackName || item.name,
@@ -153,8 +199,9 @@ const ManualSearchModal = (() => {
                     isSynced: hasSynced,
                     isWordSynced: hasWord,
                     raw: item,
+                    rawParsed,
                 };
-            });
+            }));
         } catch (err) {
             console.warn("[Lyrics+] LRCLIB search error:", err);
             return [];
@@ -387,6 +434,15 @@ const ManualSearchModal = (() => {
                         searchCache[info.uri] = { query: cleanQuery, results: combined };
                     }
 
+                    const syncRank = (item) => {
+                        if (item.hasLyrics === false) return 4;
+                        if (item.hasLyrics === undefined) return 3;
+                        if (item.isWordSynced) return 0;
+                        if (item.isSynced) return 1;
+                        return 2;
+                    };
+                    combined.sort((a, b) => syncRank(a) - syncRank(b));
+
                     if (isMountedRef.current) {
                         setResults(combined);
                         setStatus(combined.length ? "done" : "empty");
@@ -451,35 +507,35 @@ const ManualSearchModal = (() => {
                         }
                         copyright = "网易云音乐 (NetEase Cloud Music)";
                     } else if (item.provider === "amll") {
-                        if (typeof ProviderAMLL?.fetchParsedByEntry !== "function") {
+                        if (!item.rawParsed && typeof ProviderAMLL?.fetchParsedByEntry !== "function") {
                             throw new Error("AMLL provider is unavailable");
                         }
-                        const parsed = await ProviderAMLL.fetchParsedByEntry(item.raw, item.durationMs || info?.duration || 0);
+                        const parsed = item.rawParsed || (await ProviderAMLL.fetchParsedByEntry(item.raw, item.durationMs || info?.duration || 0));
                         if (!parsed || (!parsed.karaoke?.length && !parsed.synced?.length && !parsed.unsynced?.length)) {
                             throw new Error("No lyrics found on AMLL for this track");
                         }
-                        karaoke = parsed.karaoke || null;
-                        synced = parsed.synced || null;
-                        unsynced = parsed.unsynced || parsed.synced || null;
+                        karaoke = parsed.karaoke?.length ? parsed.karaoke : null;
+                        synced = parsed.synced?.length ? parsed.synced : null;
+                        unsynced = (parsed.unsynced?.length ? parsed.unsynced : null) || synced;
                     } else if (item.provider === "lrcred") {
-                        if (typeof ProviderLRCRed?.fetchLyricsByTrack !== "function") {
+                        if (!item.rawParsed && typeof ProviderLRCRed?.fetchLyricsByTrack !== "function") {
                             throw new Error("lrc.red provider is unavailable");
                         }
-                        const parsed = await ProviderLRCRed.fetchLyricsByTrack(item.raw, item.durationMs || info?.duration || 0);
+                        const parsed = item.rawParsed || (await ProviderLRCRed.fetchLyricsByTrack(item.raw, item.durationMs || info?.duration || 0));
                         if (!parsed || (!parsed.karaoke?.length && !parsed.synced?.length && !parsed.unsynced?.length)) {
                             throw new Error("No lyrics found on lrc.red for this track");
                         }
-                        karaoke = parsed.karaoke || null;
-                        synced = parsed.synced || null;
-                        unsynced = parsed.unsynced || parsed.synced || null;
+                        karaoke = parsed.karaoke?.length ? parsed.karaoke : null;
+                        synced = parsed.synced?.length ? parsed.synced : null;
+                        unsynced = (parsed.unsynced?.length ? parsed.unsynced : null) || synced;
                         copyright = parsed.copyright || null;
                     } else if (item.provider === "lrclib") {
                         const rawItem = item.raw;
-                        if (rawItem.lyricsfile && typeof Lyricsfile !== "undefined") {
-                            const parsedYaml = await Lyricsfile.parseYaml(rawItem.lyricsfile, info?.duration || 0);
-                            karaoke = parsedYaml?.karaoke || null;
-                            synced = parsedYaml?.synced || null;
-                            unsynced = parsedYaml?.unsynced || parsedYaml?.synced || null;
+                        if (item.rawParsed || (rawItem.lyricsfile && typeof Lyricsfile !== "undefined")) {
+                            const parsedYaml = item.rawParsed || (await Lyricsfile.parseYaml(rawItem.lyricsfile, info?.duration || 0));
+                            karaoke = parsedYaml?.karaoke?.length ? parsedYaml.karaoke : null;
+                            synced = parsedYaml?.synced?.length ? parsedYaml.synced : null;
+                            unsynced = (parsedYaml?.unsynced?.length ? parsedYaml.unsynced : null) || synced;
                         }
                         if (!synced && !unsynced && !karaoke) {
                             const lrcContent = rawItem.syncedLyrics || rawItem.plainLyrics;
@@ -487,9 +543,9 @@ const ManualSearchModal = (() => {
                                 throw new Error("No lyrics found on LRCLIB for this track");
                             }
                             const parsed = Utils.parseLocalLyrics(lrcContent);
-                            karaoke = parsed?.karaoke || null;
-                            synced = rawItem.syncedLyrics ? parsed.synced : null;
-                            unsynced = parsed.unsynced || parsed.synced;
+                            karaoke = parsed?.karaoke?.length ? parsed.karaoke : null;
+                            synced = rawItem.syncedLyrics && parsed.synced?.length ? parsed.synced : null;
+                            unsynced = (parsed.unsynced?.length ? parsed.unsynced : null) || parsed.synced || null;
                         }
                         copyright = "lrclib.net";
                     } else if (item.provider === "musixmatch") {
