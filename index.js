@@ -442,12 +442,59 @@ class LyricsContainer extends react.Component {
 		finishRequest();
 	}
 
+	_ensureKaraokeSynced(data) {
+		if (!data || !Array.isArray(data.karaoke) || data.karaoke.length === 0) return data;
+		const next = { ...data };
+		if (Array.isArray(next.synced) && next.synced.length > 0) {
+			next.synced = next.synced.map((line, idx) => {
+				if (line?.words?.length) return line;
+				const direct = next.karaoke[idx];
+				const matched =
+					direct && Math.abs((line.startTime ?? 0) - (direct.startTime ?? 0)) <= 1500
+						? direct
+						: next.karaoke.find((k) => Math.abs((line.startTime ?? 0) - (k.startTime ?? 0)) <= 800);
+				const words = matched?.words || (Array.isArray(matched?.text) ? matched.text : null);
+				return words?.length
+					? {
+							...line,
+							words,
+							...(typeof line.endTime !== "number" && typeof matched.endTime === "number"
+								? { endTime: matched.endTime }
+								: {}),
+						}
+					: line;
+			});
+		} else {
+			next.synced = next.karaoke.map((line) => {
+				const words = line.words || (Array.isArray(line.text) ? line.text : null);
+				const joined = line.originalText || (Array.isArray(words) ? words.map((w) => w.word).join("") : "♪");
+				return {
+					text: joined || "♪",
+					originalText: joined || "♪",
+					startTime: line.startTime,
+					...(typeof line.endTime === "number" ? { endTime: line.endTime } : {}),
+					...(words ? { words } : {}),
+					...(line.performer ? { performer: line.performer } : {}),
+				};
+			});
+		}
+		return next;
+	}
+
 	async tryServices(trackInfo, mode = -1) {
 		const currentMode = CONFIG.modes[mode] || "";
 		let finalData = { ...emptyState, uri: trackInfo.uri };
+		let fallbackSynced = null;
 		let fallbackUnsynced = null;
 
-		for (const id of CONFIG.providersOrder) {
+		const hasRemainingKaraokeProvider = (afterIndex) =>
+			CONFIG.providersOrder.slice(afterIndex + 1).some((nextId) => {
+				const nextService = CONFIG.providers[nextId];
+				return Boolean(nextService?.on && nextService.modes?.includes(KARAOKE));
+			});
+
+		for (let i = 0; i < CONFIG.providersOrder.length; i++) {
+			const id = CONFIG.providersOrder[i];
 			const service = CONFIG.providers[id];
 			if (spotifyVersion >= "1.2.31" && id === "genius") continue;
 			if (!service.on) continue;
@@ -464,11 +511,22 @@ class LyricsContainer extends react.Component {
 			if (data.error || (!data.karaoke && !data.synced && !data.unsynced && !data.genius)) continue;
 
 			// Mode === -1 (Auto Mode): Priority Level Hierarchy
-			// Priority 1: Synced or Karaoke -> Winner, return immediately
-			// Priority 2: Unsynced or Genius -> Keep as fallback, continue checking next providers for Synced
+			// Level 4: Word-Synced Karaoke -> Winner immediately
+			// Level 3: Line-Synced -> Fallback while remaining KARAOKE providers are checked
+			// Level 2: Unsynced or Genius -> Keep as fallback while checking Synced/Karaoke
 			if (mode === -1) {
-				if (data.synced || data.karaoke) {
-					return data;
+				if (data.karaoke?.length) {
+					return this._ensureKaraokeSynced({ ...data, _allProvidersChecked: true });
+				}
+				if (data.synced?.length) {
+					if (!fallbackSynced) {
+						fallbackSynced = data;
+					}
+					if (!hasRemainingKaraokeProvider(i)) {
+						fallbackSynced._allProvidersChecked = true;
+						return fallbackSynced;
+					}
+					continue;
 				}
 				if (!fallbackUnsynced && (data.unsynced || data.genius)) {
 					fallbackUnsynced = data;
@@ -504,7 +562,12 @@ class LyricsContainer extends react.Component {
 				}));
 			}
 
-			return finalData;
+			return this._ensureKaraokeSynced(finalData);
+		}
+
+		if (mode === -1 && fallbackSynced) {
+			fallbackSynced._allProvidersChecked = true;
+			return fallbackSynced;
 		}
 
 		if (mode === -1 && fallbackUnsynced) {
@@ -512,7 +575,7 @@ class LyricsContainer extends react.Component {
 			return fallbackUnsynced;
 		}
 
-		return finalData;
+		return this._ensureKaraokeSynced(finalData);
 	}
 
 	async fetchLyrics(track, mode = -1, refresh = false) {
@@ -555,12 +618,20 @@ class LyricsContainer extends react.Component {
 		}
 
 		// 1. Check RAM cache next
+		const hasUncheckedKaraokeProviders = CONFIG.providersOrder.some((id) => CONFIG.providers[id]?.on && CONFIG.providers[id]?.modes?.includes(KARAOKE));
 		if (!cachedLyrics && !refresh) {
 			cachedLyrics = (mode === -1 ? CACHE[info.uri] : CACHE[info.uri]?.[CONFIG.modes?.[mode]]) ? CACHE[info.uri] : null;
 
-			// In Auto Mode (mode === -1): if cached RAM lyrics are unsynced-only and never verified across all providers,
-			// treat as cache miss so tryServices can search for higher-quality Synced lyrics.
-			if (mode === -1 && cachedLyrics && !cachedLyrics.synced && !cachedLyrics.karaoke && !cachedLyrics._manualSelected && !cachedLyrics._allProvidersChecked) {
+			// In Auto Mode (mode === -1): if cached RAM lyrics lack word-sync and were never verified across all providers,
+			// treat as cache miss so tryServices can upgrade to higher-quality Karaoke/Synced lyrics once.
+			if (
+				mode === -1 &&
+				cachedLyrics &&
+				!cachedLyrics.karaoke &&
+				!cachedLyrics._manualSelected &&
+				!cachedLyrics._allProvidersChecked &&
+				(!cachedLyrics.synced || hasUncheckedKaraokeProviders)
+			) {
 				cachedLyrics = null;
 			}
 
@@ -569,7 +640,9 @@ class LyricsContainer extends react.Component {
 				try {
 					const dbData = await DBManager.get(info.uri);
 					if (dbData && (dbData.synced || dbData.unsynced || dbData.karaoke || dbData.genius)) {
-						const isFullMatch = dbData.synced || dbData.karaoke || dbData._manualSelected || dbData._allProvidersChecked;
+						const isFullMatch = Boolean(
+							dbData.karaoke || dbData._manualSelected || dbData._allProvidersChecked || (dbData.synced && !hasUncheckedKaraokeProviders)
+						);
 						if ((mode === -1 && isFullMatch) || (mode !== -1 && dbData[CONFIG.modes?.[mode]])) {
 							cachedLyrics = dbData;
 							CACHE[info.uri] = dbData;
@@ -584,7 +657,8 @@ class LyricsContainer extends react.Component {
 
 		// if lyrics are cached
 		if (cachedLyrics) {
-			const baseLyrics = cachedLyrics?.synced || cachedLyrics?.unsynced || cachedLyrics?.genius || null;
+			cachedLyrics = this._ensureKaraokeSynced(cachedLyrics);
+			const baseLyrics = cachedLyrics?.synced || cachedLyrics?.karaoke || cachedLyrics?.unsynced || cachedLyrics?.genius || null;
 			tempState = { ...emptyState, ...cachedLyrics, currentLyrics: baseLyrics, isCached, album: info.album, year: info.year, isExplicit: info.isExplicit };
 			if (cachedLyrics?.mode) {
 				this.state.explicitMode = cachedLyrics?.mode;
@@ -596,6 +670,7 @@ class LyricsContainer extends react.Component {
 			let resp;
 			try {
 				resp = await this.tryServices(info, mode);
+				if (resp) resp = this._ensureKaraokeSynced(resp);
 			} catch (err) {
 				console.error("[Lyrics+] tryServices error:", err);
 				this.setState({ isLoading: false });
@@ -619,7 +694,7 @@ class LyricsContainer extends react.Component {
 			// set wrong lyrics to current track.
 			const isMatch = !resp?.uri || resp.uri === this.currentTrackUri || info.uri === this.currentTrackUri;
 			if (isMatch) {
-				const baseLyrics = resp?.synced || resp?.unsynced || resp?.genius || null;
+				const baseLyrics = resp?.synced || resp?.karaoke || resp?.unsynced || resp?.genius || null;
 				tempState = { ...emptyState, ...resp, currentLyrics: baseLyrics, isLoading: false, isCached, album: info.album, year: info.year, isExplicit: info.isExplicit };
 			} else {
 				this.setState({ isLoading: false });
@@ -670,7 +745,7 @@ class LyricsContainer extends react.Component {
 			}
 		}
 
-		const newLyrics = tempState.synced || tempState.unsynced || tempState.genius || [];
+		const newLyrics = tempState.synced || tempState.karaoke || tempState.unsynced || tempState.genius || [];
 		const defaultLanguage = Utils.detectLanguage(newLyrics);
 		tempState.language = defaultLanguage;
 
@@ -776,7 +851,8 @@ class LyricsContainer extends react.Component {
 					this.state.currentLyrics[i].text2 !== newLyrics[i].text2 ||
 					this.state.currentLyrics[i].originalText !== newLyrics[i].originalText ||
 					this.state.currentLyrics[i].startTime !== newLyrics[i].startTime ||
-					this.state.currentLyrics[i].endTime !== newLyrics[i].endTime
+					this.state.currentLyrics[i].endTime !== newLyrics[i].endTime ||
+					this.state.currentLyrics[i].words !== newLyrics[i].words
 				) {
 					isSame = false;
 					break;
@@ -792,7 +868,7 @@ class LyricsContainer extends react.Component {
 	_reattachTiming(target, source) {
 		if (!Array.isArray(target)) return target;
 		if (!Array.isArray(source) || source.length !== target.length) return target;
-		const needsRepair = target.some(l => l && (typeof l.startTime !== "number" || !isFinite(l.startTime)));
+		const needsRepair = target.some((l, i) => l && (typeof l.startTime !== "number" || !isFinite(l.startTime) || (!l.words && source[i]?.words)));
 		if (!needsRepair) return target;
 		return target.map((line, i) => {
 			const src = source[i];
@@ -807,6 +883,7 @@ class LyricsContainer extends react.Component {
 				endTime: (typeof line?.endTime === "number" && isFinite(line.endTime))
 					? line.endTime
 					: (isFinite(srcEnd) ? srcEnd : src.endTime),
+				...(!line?.words && src.words ? { words: src.words } : {}),
 			};
 		});
 	}
@@ -1573,13 +1650,13 @@ class LyricsContainer extends react.Component {
 		const hasPerformer = !!this.state.currentLyrics?.some((line) => line.performer);
 
 		if (mode !== -1) {
-			showTranslationButton = mode === SYNCED || mode === UNSYNCED;
+			showTranslationButton = mode === KARAOKE || mode === SYNCED || mode === UNSYNCED;
 
 			if (mode === KARAOKE && this.state.karaoke) {
 				activeItem = react.createElement(CONFIG.visual["synced-compact"] ? SyncedLyricsPage : SyncedExpandedLyricsPage, {
 					isKara: true,
 					trackUri: this.state.uri,
-					lyrics: this.state.karaoke,
+					lyrics: this.state.currentLyrics || this.state.karaoke,
 					provider: this.state.provider,
 					copyright: this.state.copyright,
 					reRenderLyricsPage: this.reRenderLyricsPage,
@@ -1587,6 +1664,7 @@ class LyricsContainer extends react.Component {
 				});
 			} else if (mode === SYNCED && this.state.synced) {
 				activeItem = react.createElement(CONFIG.visual["synced-compact"] ? SyncedLyricsPage : SyncedExpandedLyricsPage, {
+					isKara: Boolean(this.state.karaoke && this.state.explicitMode !== SYNCED),
 					trackUri: this.state.uri,
 					lyrics: this.state.currentLyrics,
 					provider: this.state.provider,
@@ -1727,6 +1805,7 @@ class LyricsContainer extends react.Component {
 								if (modalOpener) {
 									modalOpener((selectedLyrics) => {
 										if (selectedLyrics) {
+											selectedLyrics = this._ensureKaraokeSynced(selectedLyrics);
 											// 1. Reset TranslationCoordinator cache so stale translations from previous provider aren't misaligned
 											if (typeof this.resetTranslationCache === "function") {
 												this.resetTranslationCache(selectedLyrics.uri);
@@ -1765,8 +1844,8 @@ class LyricsContainer extends react.Component {
 											} else if (selectedLyrics.genius) {
 												finalMode = GENIUS;
 											}
-											this.state.explicitMode = finalMode;
-											const newCurrentLyrics = selectedLyrics.synced || selectedLyrics.unsynced || selectedLyrics.genius || null;
+											this.state.explicitMode = selectedLyrics.karaoke ? -1 : finalMode;
+											const newCurrentLyrics = selectedLyrics.synced || selectedLyrics.karaoke || selectedLyrics.unsynced || selectedLyrics.genius || null;
 											const detectedLanguage = Array.isArray(newCurrentLyrics) ? Utils.detectLanguage(newCurrentLyrics) : null;
 											this.setState({
 												...emptyState,

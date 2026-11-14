@@ -32,24 +32,46 @@ const ProviderLRCRed = (() => {
       const response = await request(`/s/${info.isrc.toUpperCase()}.json`);
       if (response) return response.json();
     }
-    const response = await request(`/search.json?q=${encodeURIComponent(`${info.title} ${info.artist}`)}`);
-    const search = response && (await response.json());
     const duration = info.duration / 1000;
     const title = normalizeTitle(info.title);
     const artists = [...(info.artists || []), info.artist].map(normalize).filter(Boolean);
+    const sortMatches = (list) =>
+      list.sort(
+        (a, b) =>
+          Number(artists.some((artist) => ` ${normalize(b.artist)} `.includes(` ${artist} `))) -
+            Number(artists.some((artist) => ` ${normalize(a.artist)} `.includes(` ${artist} `))) ||
+          Number(normalize(b.title) === normalize(info.title)) - Number(normalize(a.title) === normalize(info.title)) ||
+          Number(normalize(b.album) === normalize(info.album)) - Number(normalize(a.album) === normalize(info.album)) ||
+          Math.abs(a.duration - duration) - Math.abs(b.duration - duration),
+      );
+
+    const response = await request(`/search.json?q=${encodeURIComponent(`${info.title} ${info.artist}`)}`);
+    const search = response && (await response.json());
     const matches = (search?.hits || []).filter(
       (track) =>
         normalizeTitle(track.title) === title &&
         artists.some((artist) => ` ${normalize(track.artist)} `.includes(` ${artist} `)) &&
         (!duration || Math.abs(track.duration - duration) <= 5),
     );
-    matches.sort(
-      (a, b) =>
-        Number(normalize(b.title) === normalize(info.title)) - Number(normalize(a.title) === normalize(info.title)) ||
-        Number(normalize(b.album) === normalize(info.album)) - Number(normalize(a.album) === normalize(info.album)) ||
-        Math.abs(a.duration - duration) - Math.abs(b.duration - duration),
-    );
-    return matches[0] || null;
+    if (matches.length) {
+      sortMatches(matches);
+      return matches[0];
+    }
+
+    // Fallback when Romanized/CJK artist names differ (e.g., "sakanaction" vs "サカナクション")
+    if (duration > 0) {
+      const titleRes = await request(`/search.json?q=${encodeURIComponent(info.title)}`);
+      const titleSearch = titleRes && (await titleRes.json());
+      const strictMatches = (titleSearch?.hits || []).filter(
+        (track) => normalizeTitle(track.title) === title && Math.abs(track.duration - duration) <= 2.5,
+      );
+      if (strictMatches.length) {
+        sortMatches(strictMatches);
+        return strictMatches[0];
+      }
+    }
+
+    return null;
   }
 
   async function findLyrics(info) {
@@ -59,7 +81,7 @@ const ProviderLRCRed = (() => {
     if (!response) return { error: "No lyrics", uri: info.uri };
     const lyrics = await Lyricsfile.parseYaml(await response.text(), info.duration);
     if (!lyrics?.unsynced?.length) return { error: "No lyrics", uri: info.uri };
-    return { ...lyrics, karaoke: null, uri: info.uri, provider: "lrc.red", copyright: null };
+    return { ...lyrics, karaoke: lyrics.karaoke || null, uri: info.uri, provider: "lrc.red", copyright: null };
   }
 
   return { findLyrics };

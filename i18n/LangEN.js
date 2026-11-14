@@ -256,9 +256,10 @@ window.LANG_EN = {
   },
   "providers": {
     "local": { "name": "local", "desc": "Provide lyrics from cache/local files loaded from previous Spotify sessions." },
-    "lrcred": { "name": "lrc.red", "desc": "Lyrics from <a href=\"https://lrc.red\" target=\"_blank\" rel=\"noopener noreferrer\">lrc.red</a>. Supports synced and unsynced lyrics." },
+    "amll": { "name": "AMLL TTML", "desc": "Word-synced TTML lyrics from <a href=\"https://github.com/amll-dev/amll-ttml-db\" target=\"_blank\" rel=\"noopener noreferrer\">AMLL-TTML-DB</a>. Excellent word-by-word timing for Japanese, Chinese, and global tracks." },
+    "lrcred": { "name": "lrc.red", "desc": "Lyrics from <a href=\"https://lrc.red\" target=\"_blank\" rel=\"noopener noreferrer\">lrc.red</a>. Supports word-synced (karaoke), synced, and unsynced lyrics." },
     "musixmatch": { "name": "musixmatch", "desc": "Fully compatible with Spotify. Requires a token from the official Musixmatch app. If lyrics fail to load, refresh the token via the <code>Refresh Token</code> button. A CORS proxy may be required." },
-    "lrclib": { "name": "lrclib", "desc": "Lyrics sourced from lrclib.net. Supports both synced and unsynced lyrics. Free and open-source." },
+    "lrclib": { "name": "lrclib", "desc": "Lyrics sourced from lrclib.net. Supports word-synced (karaoke), synced, and unsynced lyrics. Free and open-source." },
     "spotify": { "name": "spotify", "desc": "Lyrics sourced from the official Spotify API." },
     "netease": { "name": "NetEase", "desc": "Lyrics sourced from NetEase Cloud Music. Excellent coverage for indie JP/KR/CN artists. Optional: session Cookie from music.163.com may improve results." }
   },

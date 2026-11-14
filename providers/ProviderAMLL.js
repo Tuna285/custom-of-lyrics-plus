@@ -1,0 +1,224 @@
+const ProviderAMLL = (() => {
+  const JSDELIVR_BASE = "https://cdn.jsdelivr.net/gh/amll-dev/amll-ttml-db@main";
+  const RAW_GITHUB_BASE = "https://raw.githubusercontent.com/amll-dev/amll-ttml-db/main";
+  const INDEX_PATH = "spotify-lyrics/index.jsonl";
+
+  let indexEntriesCache = null;
+  let indexLoadPromise = null;
+  const missCache = new Set();
+
+  function normalizeText(str) {
+    if (!str) return "";
+    return String(str)
+      .normalize("NFKC")
+      .toLowerCase()
+      .replace(/[\u200B-\u200D\uFEFF]/g, "")
+      .replace(/[()[\]{}【】（）「」『』.,!?;:'"`~@#$%^&*_+=|\\/<>-]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function normalizeTitle(str) {
+    if (!str) return "";
+    let clean = String(str);
+    if (typeof Utils !== "undefined") {
+      if (typeof Utils.removeSongFeat === "function") clean = Utils.removeSongFeat(clean);
+      if (typeof Utils.removeExtraInfo === "function") clean = Utils.removeExtraInfo(clean);
+    }
+    return normalizeText(clean);
+  }
+
+  function getMetaValues(metadata, key) {
+    if (!metadata) return [];
+    const targetKey = key.toLowerCase();
+    const out = [];
+
+    if (Array.isArray(metadata)) {
+      for (const pair of metadata) {
+        if (Array.isArray(pair) && String(pair[0]).toLowerCase() === targetKey) {
+          const vals = Array.isArray(pair[1]) ? pair[1] : [pair[1]];
+          for (const v of vals) {
+            if (v != null && String(v).trim()) out.push(String(v).trim());
+          }
+        } else if (pair && typeof pair === "object" && String(pair.key || "").toLowerCase() === targetKey) {
+          const vals = Array.isArray(pair.value) ? pair.value : [pair.value];
+          for (const v of vals) {
+            if (v != null && String(v).trim()) out.push(String(v).trim());
+          }
+        }
+      }
+      return out;
+    }
+
+    if (typeof metadata === "object") {
+      for (const [k, v] of Object.entries(metadata)) {
+        if (k.toLowerCase() === targetKey && v != null) {
+          const vals = Array.isArray(v) ? v : [v];
+          for (const item of vals) {
+            if (item != null && String(item).trim()) out.push(String(item).trim());
+          }
+        }
+      }
+    }
+
+    return out;
+  }
+
+  async function fetchTextWithFallback(relPath) {
+    const cleanPath = relPath.replace(/^\/+/, "");
+    const urls = [`${JSDELIVR_BASE}/${cleanPath}`, `${RAW_GITHUB_BASE}/${cleanPath}`];
+
+    for (const url of urls) {
+      try {
+        const res = await fetch(url);
+        if (res.ok) {
+          return await res.text();
+        }
+        // Do not hit raw GitHub on definitive 404; only fall back on transient errors/5xx.
+        if (res.status === 404) {
+          return null;
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  function buildIndexEntry(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const isrcs = getMetaValues(raw.metadata, "isrc").map((s) => s.toUpperCase());
+    const spotifyIds = getMetaValues(raw.metadata, "spotifyId");
+    const titles = getMetaValues(raw.metadata, "musicName");
+    const artists = getMetaValues(raw.metadata, "artists");
+    const normTitles = [...new Set(titles.flatMap((t) => [normalizeText(t), normalizeTitle(t)]).filter(Boolean))];
+    const normArtists = [...new Set(artists.map(normalizeText).filter(Boolean))];
+
+    return {
+      id: raw.id || spotifyIds[0] || "",
+      rawLyricFile: raw.rawLyricFile || "",
+      isrcs,
+      spotifyIds,
+      normTitles,
+      normArtists,
+    };
+  }
+
+  async function getIndexEntries() {
+    if (indexEntriesCache) return indexEntriesCache;
+    if (indexLoadPromise) return indexLoadPromise;
+
+    indexLoadPromise = (async () => {
+      try {
+        const text = await fetchTextWithFallback(INDEX_PATH);
+        if (!text) return null;
+
+        const entries = [];
+        const lines = text.split(/\r?\n/);
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed) continue;
+          try {
+            const parsed = JSON.parse(trimmed);
+            const entry = buildIndexEntry(parsed);
+            if (entry) entries.push(entry);
+          } catch (_) {}
+        }
+
+        indexEntriesCache = entries;
+        return entries;
+      } finally {
+        indexLoadPromise = null;
+      }
+    })();
+
+    return indexLoadPromise;
+  }
+
+  function findIndexMatch(entries, info, trackId) {
+    if (!entries?.length) return null;
+
+    if (trackId) {
+      const bySpotifyId = entries.find((e) => e.id === trackId || e.spotifyIds.includes(trackId));
+      if (bySpotifyId) return bySpotifyId;
+    }
+
+    const isrc = typeof info.isrc === "string" ? info.isrc.trim().toUpperCase() : "";
+    if (isrc) {
+      const byIsrc = entries.find((e) => e.isrcs.includes(isrc));
+      if (byIsrc) return byIsrc;
+    }
+
+    const candidateTitles = [normalizeText(info.title), normalizeTitle(info.title)].filter(Boolean);
+    const candidateArtists = [...new Set([...(info.artists || []), info.artist].map(normalizeText).filter(Boolean))];
+
+    if (!candidateTitles.length || !candidateArtists.length) return null;
+
+    return (
+      entries.find(
+        (entry) =>
+          entry.normTitles.some((t) => candidateTitles.includes(t)) &&
+          entry.normArtists.some((a) => candidateArtists.some((ca) => a === ca || a.includes(ca) || ca.includes(a)))
+      ) || null
+    );
+  }
+
+  async function findLyrics(info) {
+    if (!info) return { error: "No lyrics", uri: info?.uri || "" };
+
+    const trackMatch = typeof info.uri === "string" ? info.uri.match(/^spotify:track:([A-Za-z0-9]+)$/) : null;
+    const trackId = trackMatch ? trackMatch[1] : null;
+    const cacheKey = trackId || info.uri || `${info.title}::${info.artist}`;
+
+    if (missCache.has(cacheKey)) {
+      return { error: "No lyrics", uri: info.uri };
+    }
+
+    // Tier 1: Direct Spotify Track ID lookup
+    let ttmlText = null;
+    if (trackId) {
+      ttmlText = await fetchTextWithFallback(`spotify-lyrics/${encodeURIComponent(trackId)}.ttml`);
+    }
+
+    // Tier 2: Memoized index.jsonl fallback by ISRC or normalized title + artist
+    if (!ttmlText) {
+      const entries = await getIndexEntries();
+      const match = findIndexMatch(entries, info, trackId);
+      if (match) {
+        if (match.rawLyricFile) {
+          const encodedFile = match.rawLyricFile
+            .split("/")
+            .map((segment) => encodeURIComponent(segment))
+            .join("/");
+          ttmlText = await fetchTextWithFallback(`raw-lyrics/${encodedFile}`);
+        }
+        if (!ttmlText && match.id) {
+          ttmlText = await fetchTextWithFallback(`spotify-lyrics/${encodeURIComponent(match.id)}.ttml`);
+        }
+      }
+    }
+
+    if (!ttmlText) {
+      missCache.add(cacheKey);
+      return { error: "No lyrics", uri: info.uri };
+    }
+
+    const parsed = typeof TTMLParser !== "undefined" ? TTMLParser.parse(ttmlText, info.duration) : null;
+    if (!parsed?.unsynced?.length) {
+      return { error: "No lyrics", uri: info.uri };
+    }
+
+    return {
+      karaoke: parsed.karaoke || null,
+      synced: parsed.synced || null,
+      unsynced: parsed.unsynced,
+      uri: info.uri,
+      provider: "amll",
+      copyright: null,
+    };
+  }
+
+  return { findLyrics, getMetaValues, findIndexMatch, buildIndexEntry };
+})();
+
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = ProviderAMLL;
+}

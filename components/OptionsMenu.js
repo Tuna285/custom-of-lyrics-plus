@@ -421,7 +421,7 @@ const AdjustmentsMenu = react.memo(({ mode }) => {
 		{ desc: getText("contextMenu.lyricPos"), key: "lyric-position", type: ConfigRange, min: 0, max: 100, step: 5 },
 
 		// Playback & Features
-		{ desc: getText("contextMenu.trackDelay"), key: "delay", type: ConfigAdjust, min: Number.NEGATIVE_INFINITY, max: Number.POSITIVE_INFINITY, step: 250, when: () => mode === SYNCED },
+		{ desc: getText("contextMenu.trackDelay"), key: "delay", type: ConfigAdjust, min: Number.NEGATIVE_INFINITY, max: Number.POSITIVE_INFINITY, step: 250, when: () => mode === SYNCED || mode === KARAOKE },
 		{ desc: getText("contextMenu.preTrans"), key: "pre-translation", type: ConfigSlider },
 
 		// Mode Specific

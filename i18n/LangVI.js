@@ -406,9 +406,10 @@ window.LANG_VI = {
   },
   "providers": {
     "local": { "name": "local", "desc": "Cung cấp lời bài hát từ cache/tệp cục bộ đã tải ở các phiên Spotify trước." },
-    "lrcred": { "name": "lrc.red", "desc": "Lời bài hát từ <a href=\"https://lrc.red\" target=\"_blank\" rel=\"noopener noreferrer\">lrc.red</a>. Hỗ trợ synced và unsynced." },
+    "amll": { "name": "AMLL TTML", "desc": "Lời bài hát TTML đồng bộ từng chữ từ <a href=\"https://github.com/amll-dev/amll-ttml-db\" target=\"_blank\" rel=\"noopener noreferrer\">AMLL-TTML-DB</a>. Độ chuẩn từng âm/từ cao cho nhạc Nhật, Trung và quốc tế." },
+    "lrcred": { "name": "lrc.red", "desc": "Lời bài hát từ <a href=\"https://lrc.red\" target=\"_blank\" rel=\"noopener noreferrer\">lrc.red</a>. Hỗ trợ karaoke từng chữ, synced và unsynced." },
     "musixmatch": { "name": "musixmatch", "desc": "Tương thích đầy đủ với Spotify. Cần token từ ứng dụng Musixmatch chính thức. Nếu lỗi tải lời, hãy bấm <code>Refresh token</code>. Có thể cần CORS proxy." },
-    "lrclib": { "name": "lrclib", "desc": "Lời bài hát từ lrclib.net. Hỗ trợ cả synced và unsynced, miễn phí và mã nguồn mở." },
+    "lrclib": { "name": "lrclib", "desc": "Lời bài hát từ lrclib.net. Hỗ trợ karaoke từng chữ, synced và unsynced, miễn phí và mã nguồn mở." },
     "spotify": { "name": "spotify", "desc": "Lời bài hát từ Spotify API chính thức." },
     "netease": { "name": "NetEase", "desc": "Lời bài hát từ NetEase Cloud Music. Phủ sóng tốt cho các nghệ sĩ Indie JP/KR/CN. Tùy chọn: Cookie phiên bản web (music.163.com) có thể cải thiện kết quả." }
   },

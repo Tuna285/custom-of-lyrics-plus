@@ -14,10 +14,10 @@ window.LyricsPlus.TranslationCoordinator = {
 		const requestTimestamp = Date.now();
 		self.activeRequestTimestamp = requestTimestamp;
 
-		let lyrics = lyricsState[CONFIG.modes[mode]];
+		let lyrics = mode === KARAOKE ? (lyricsState.synced || lyricsState.karaoke) : lyricsState[CONFIG.modes[mode]];
 		//Fallback: if the preferred mode has no lyrics, use any available lyrics
 		if (!lyrics) {
-			lyrics = lyricsState.synced || lyricsState.unsynced || lyricsState.genius || null;
+			lyrics = lyricsState.synced || lyricsState.karaoke || lyricsState.unsynced || lyricsState.genius || null;
 			if (!lyrics) {
 				self._setCurrentLyrics([]);
 				return;

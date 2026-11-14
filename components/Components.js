@@ -226,34 +226,262 @@ const useTrackPosition = (callback, enabled = true) => {
     }, [enabled]);
 };
 
-const KaraokeActiveLine = ({ text, startTime }) => {
+const decodeBasicHtmlEntities = (str) => {
+    if (!str || !str.includes("&")) return str || "";
+    return str
+        .replace(/&apos;|&#39;/g, "'")
+        .replace(/&quot;/g, '"')
+        .replace(/&gt;/g, ">")
+        .replace(/&lt;/g, "<")
+        .replace(/&amp;/g, "&");
+};
+
+const stripTagsPlain = (str) => decodeBasicHtmlEntities(String(str || "").replace(/<[^>]+>/g, ""));
+
+const parseRubyDisplaySegments = (htmlText) => {
+    const segments = [];
+    const rubyRegex = /<ruby\b[^>]*>[\s\S]*?<\/ruby>/gi;
+    let lastIndex = 0;
+    let match;
+
+    while ((match = rubyRegex.exec(htmlText)) !== null) {
+        if (match.index > lastIndex) {
+            const plainChunk = stripTagsPlain(htmlText.slice(lastIndex, match.index));
+            if (plainChunk) {
+                segments.push({ isRuby: false, baseText: plainChunk, html: plainChunk });
+            }
+        }
+
+        const rawRuby = match[0];
+        const baseText = stripTagsPlain(
+            rawRuby
+                .replace(/<rt\b[^>]*>[\s\S]*?<\/rt>/gi, "")
+                .replace(/<rp\b[^>]*>[\s\S]*?<\/rp>/gi, "")
+        );
+        const sanitizedHtml = typeof Utils !== "undefined" && Utils?.rubyTextToHTML ? Utils.rubyTextToHTML(rawRuby) : rawRuby;
+        if (baseText) {
+            segments.push({ isRuby: true, baseText, html: sanitizedHtml });
+        }
+        lastIndex = rubyRegex.lastIndex;
+    }
+
+    if (lastIndex < htmlText.length) {
+        const tailPlain = stripTagsPlain(htmlText.slice(lastIndex));
+        if (tailPlain) {
+            segments.push({ isRuby: false, baseText: tailPlain, html: tailPlain });
+        }
+    }
+
+    return segments;
+};
+
+const normalizeKaraokeWords = (rawWords, textProp, lineStartTime = 0, lineEndTime) => {
+    const source =
+        Array.isArray(rawWords) && rawWords.length > 0
+            ? rawWords
+            : Array.isArray(textProp) && textProp.length > 0
+              ? textProp
+              : null;
+
+    if (!source) {
+        const plain = typeof textProp === "string" ? textProp : "";
+        if (!plain) return [];
+        const start = Number.isFinite(Number(lineStartTime)) ? Number(lineStartTime) : 0;
+        const end = Number.isFinite(Number(lineEndTime)) ? Math.max(start, Number(lineEndTime)) : start + 400;
+        return [{ word: plain, wordStart: start, wordEnd: end, duration: Math.max(0, end - start), isHtml: false }];
+    }
+
+    let cursor = Number.isFinite(Number(lineStartTime)) ? Number(lineStartTime) : 0;
+    return source.map((item, index) => {
+        const entry = typeof item === "string" ? { word: item } : item || {};
+        const wordText = typeof entry.word === "string" ? entry.word : String(entry.word ?? "");
+        const wordStart = Number.isFinite(Number(entry.startTime)) ? Number(entry.startTime) : cursor;
+        const nextWordStart = Number.isFinite(Number(source[index + 1]?.startTime)) ? Number(source[index + 1].startTime) : null;
+
+        let wordEnd;
+        if (Number.isFinite(Number(entry.endTime))) {
+            wordEnd = Math.max(wordStart, Number(entry.endTime));
+        } else if (Number.isFinite(Number(entry.time))) {
+            wordEnd = wordStart + Math.max(0, Number(entry.time));
+        } else if (nextWordStart !== null) {
+            wordEnd = Math.max(wordStart, nextWordStart);
+        } else if (index === source.length - 1 && Number.isFinite(Number(lineEndTime))) {
+            wordEnd = Math.max(wordStart, Number(lineEndTime));
+        } else {
+            wordEnd = wordStart + 350;
+        }
+
+        cursor = Math.max(cursor, wordEnd);
+        return {
+            word: wordText,
+            wordStart,
+            wordEnd,
+            duration: Math.max(0, wordEnd - wordStart),
+            isHtml: false,
+        };
+    });
+};
+
+const resolveKaraokeDisplayTokens = (tokens, textProp, lineStartTime = 0, lineEndTime) => {
+    if (!Array.isArray(tokens) || tokens.length === 0) {
+        return typeof textProp === "string" && textProp
+            ? normalizeKaraokeWords(null, textProp, lineStartTime, lineEndTime)
+            : [];
+    }
+
+    if (typeof textProp !== "string" || !textProp.trim()) {
+        return tokens;
+    }
+
+    const hasRuby = /<ruby\b/i.test(textProp);
+    const segments = hasRuby
+        ? parseRubyDisplaySegments(textProp)
+        : [{ isRuby: false, baseText: stripTagsPlain(textProp), html: textProp }];
+
+    const normNonWs = (s) => String(s || "").normalize("NFKC").replace(/\s+/g, "").toLowerCase();
+    const tokensNorm = normNonWs(tokens.map((t) => t.word).join(""));
+    const propNorm = normNonWs(segments.map((s) => s.baseText).join(""));
+
+    // Respect replaced translation (e.g. "Replace original" display mode) instead of overwriting with source words.
+    if (propNorm !== tokensNorm) {
+        const firstStart = tokens[0].wordStart;
+        const lastEnd = Math.max(
+            tokens[tokens.length - 1].wordEnd,
+            Number.isFinite(Number(lineEndTime)) ? Number(lineEndTime) : 0
+        );
+        const duration = Math.max(0, lastEnd - firstStart);
+        if (hasRuby) {
+            const sanitized = typeof Utils !== "undefined" && Utils?.rubyTextToHTML ? Utils.rubyTextToHTML(textProp) : textProp;
+            return [{ word: propNorm, html: sanitized, isHtml: true, wordStart: firstStart, wordEnd: lastEnd, duration }];
+        }
+        return [{ word: stripTagsPlain(textProp), isHtml: false, wordStart: firstStart, wordEnd: lastEnd, duration }];
+    }
+
+    if (!hasRuby) {
+        return tokens;
+    }
+
+    // Align <ruby> segments cleanly onto timed tokens (merging char-by-char tokens that belong to one kanji <ruby> block).
+    const nonWsLen = (s) => String(s || "").normalize("NFKC").replace(/\s+/g, "").length;
+    const out = [];
+    let tIdx = 0;
+    let sIdx = 0;
+    let tChar = 0;
+    let sChar = 0;
+
+    while (tIdx < tokens.length && sIdx < segments.length) {
+        if (nonWsLen(tokens[tIdx].word) === 0) {
+            out.push(tokens[tIdx++]);
+            continue;
+        }
+        if (nonWsLen(segments[sIdx].baseText) === 0) {
+            sIdx++;
+            continue;
+        }
+
+        const groupTokStart = tIdx;
+        const groupSegStart = sIdx;
+        let tEnd = tChar + nonWsLen(tokens[tIdx].word);
+        let sEnd = sChar + nonWsLen(segments[sIdx].baseText);
+
+        while (tEnd !== sEnd) {
+            if (tEnd < sEnd) {
+                tIdx++;
+                if (tIdx >= tokens.length) break;
+                tEnd += nonWsLen(tokens[tIdx].word);
+            } else {
+                sIdx++;
+                if (sIdx >= segments.length) break;
+                sEnd += nonWsLen(segments[sIdx].baseText);
+            }
+        }
+
+        const groupTokEnd = Math.min(tIdx, tokens.length - 1);
+        const groupSegEnd = Math.min(sIdx, segments.length - 1);
+        const groupSegs = segments.slice(groupSegStart, groupSegEnd + 1);
+        const groupHasRuby = groupSegs.some((seg) => seg.isRuby);
+
+        if (groupHasRuby) {
+            const leadingWsMatch = tokens[groupTokStart].word.match(/^\s+/);
+            const trailingWsMatch = tokens[groupTokEnd].word.match(/\s+$/);
+            let html = groupSegs.map((seg) => (seg.isRuby ? seg.html : seg.baseText)).join("");
+            if (leadingWsMatch && !/^\s/.test(html)) {
+                html = leadingWsMatch[0] + html;
+            }
+            if (trailingWsMatch && !/\s$/.test(html)) {
+                html = html + trailingWsMatch[0];
+            }
+            const wordStart = tokens[groupTokStart].wordStart;
+            const wordEnd = tokens[groupTokEnd].wordEnd;
+            out.push({
+                word: groupSegs.map((seg) => seg.baseText).join(""),
+                html,
+                isHtml: true,
+                wordStart,
+                wordEnd,
+                duration: Math.max(0, wordEnd - wordStart),
+            });
+        } else {
+            for (let k = groupTokStart; k <= groupTokEnd; k++) {
+                out.push(tokens[k]);
+            }
+        }
+
+        tChar = tEnd;
+        sChar = sEnd;
+        tIdx = groupTokEnd + 1;
+        sIdx = groupSegEnd + 1;
+    }
+
+    while (tIdx < tokens.length) {
+        out.push(tokens[tIdx++]);
+    }
+
+    return out;
+};
+
+const computeWordState = (pos, wordStart, wordEnd) => {
+    const dur = wordEnd - wordStart;
+    let progress;
+    if (pos < wordStart) {
+        progress = 0;
+    } else if (dur <= 0 || pos >= wordEnd) {
+        progress = 1;
+    } else {
+        progress = (pos - wordStart) / dur;
+    }
+    return {
+        progressPct: `${(progress * 100).toFixed(2)}%`,
+        isStarted: pos >= wordStart,
+        isCurrent: pos >= wordStart && pos < wordEnd,
+        isSung: pos >= wordEnd,
+    };
+};
+
+const KaraokeActiveLine = ({ tokens, lineKey }) => {
     const wordRefs = useRef([]);
     const lastPosRef = useRef(null);
-    const wordsWithStart = useMemo(() => {
-        let cursor = startTime;
-        return text.map(({ word, time }) => {
-            const entry = { word, time, wordStart: cursor };
-            cursor += time;
-            return entry;
-        });
-    }, [text, startTime]);
 
     const syncWords = useCallback((pos) => {
-        wordRefs.current.length = wordsWithStart.length;
-        for (let i = 0; i < wordsWithStart.length; i++) {
+        wordRefs.current.length = tokens.length;
+        for (let i = 0; i < tokens.length; i++) {
             const el = wordRefs.current[i];
-            if (!el) continue;
-            const isWordActive = pos >= wordsWithStart[i].wordStart;
-            el.classList.toggle("lyrics-lyricsContainer-Karaoke-WordActive", isWordActive);
-            el.style.transition = isWordActive ? "" : "all 0s linear";
+            const token = tokens[i];
+            if (!el || !token) continue;
+            const { progressPct, isStarted, isCurrent, isSung } = computeWordState(pos, token.wordStart, token.wordEnd);
+            const hasVisibleChar = /\S/.test(token.word || "");
+            el.style.setProperty("--word-progress", progressPct);
+            el.classList.toggle("lyrics-lyricsContainer-Karaoke-WordActive", isStarted);
+            el.classList.toggle("is-current", hasVisibleChar && isCurrent);
+            el.classList.toggle("is-sung", hasVisibleChar && isSung);
         }
-    }, [wordsWithStart]);
+    }, [tokens]);
 
     react.useLayoutEffect(() => {
         const pos = getSyncedPlaybackPosition();
         lastPosRef.current = pos;
         syncWords(pos);
-    }, [syncWords]);
+    }, [syncWords, lineKey]);
 
     useTrackPosition(() => {
         const nextPos = getSyncedPlaybackPosition();
@@ -264,53 +492,93 @@ const KaraokeActiveLine = ({ text, startTime }) => {
     }, true);
 
     const initialPos = getSyncedPlaybackPosition();
-    return wordsWithStart.map(({ word, time, wordStart }, index) => {
-        const isWordActive = initialPos >= wordStart;
+    return tokens.map((token, index) => {
+        const { progressPct, isStarted, isCurrent, isSung } = computeWordState(initialPos, token.wordStart, token.wordEnd);
+        const hasVisibleChar = /\S/.test(token.word || "");
+        const className = [
+            "lyrics-lyricsContainer-Karaoke-Word",
+            isStarted ? "lyrics-lyricsContainer-Karaoke-WordActive" : "",
+            hasVisibleChar && isCurrent ? "is-current" : "",
+            hasVisibleChar && isSung ? "is-sung" : "",
+            token.isHtml ? "lyrics-karaoke-has-ruby" : "",
+        ]
+            .filter(Boolean)
+            .join(" ");
+
         return react.createElement(
             "span",
             {
-                key: index,
+                key: `${lineKey || 0}-${index}`,
                 ref: (el) => {
                     wordRefs.current[index] = el;
                 },
-                className: `lyrics-lyricsContainer-Karaoke-Word${isWordActive ? " lyrics-lyricsContainer-Karaoke-WordActive" : ""}`,
+                className,
                 style: {
-                    "--word-duration": `${time}ms`,
-                    transition: !isWordActive ? "all 0s linear" : "",
+                    "--word-progress": progressPct,
+                    "--word-duration": `${token.duration}ms`,
                 },
+                ...(token.isHtml ? { dangerouslySetInnerHTML: { __html: token.html } } : {}),
             },
-            word
+            token.isHtml ? null : token.word
         );
     });
 };
 
-const KaraokeLine = ({ text, isActive, position, startTime }) => {
+const KaraokeLine = ({ words, text, isActive, position, startTime, endTime }) => {
+    const displayTokens = useMemo(() => {
+        const normalized = normalizeKaraokeWords(words, text, startTime, endTime);
+        return resolveKaraokeDisplayTokens(normalized, text, startTime, endTime);
+    }, [words, text, startTime, endTime]);
+
     if (!isActive) {
-        return text.map(({ word }) => word).join("");
+        if (typeof text === "string") {
+            if (/<ruby\b/i.test(text)) {
+                const sanitized = typeof Utils !== "undefined" && Utils?.rubyTextToHTML ? Utils.rubyTextToHTML(text) : text;
+                return react.createElement("span", { dangerouslySetInnerHTML: { __html: sanitized } });
+            }
+            return text;
+        }
+        return displayTokens.map((t) => t.word).join("");
     }
 
     if (typeof position === "number") {
-        let cursor = startTime;
-        return text.map(({ word, time }) => {
-            const isWordActive = position >= cursor;
-            cursor += time;
+        return displayTokens.map((token, index) => {
+            const { progressPct, isStarted, isCurrent, isSung } = computeWordState(position, token.wordStart, token.wordEnd);
+            const hasVisibleChar = /\S/.test(token.word || "");
+            const className = [
+                "lyrics-lyricsContainer-Karaoke-Word",
+                isStarted ? "lyrics-lyricsContainer-Karaoke-WordActive" : "",
+                hasVisibleChar && isCurrent ? "is-current" : "",
+                hasVisibleChar && isSung ? "is-sung" : "",
+                token.isHtml ? "lyrics-karaoke-has-ruby" : "",
+            ]
+                .filter(Boolean)
+                .join(" ");
             return react.createElement(
                 "span",
                 {
-                    className: `lyrics-lyricsContainer-Karaoke-Word${isWordActive ? " lyrics-lyricsContainer-Karaoke-WordActive" : ""}`,
+                    key: index,
+                    className,
                     style: {
-                        "--word-duration": `${time}ms`,
-                        // don't animate unless we have to
-                        transition: !isWordActive ? "all 0s linear" : "",
+                        "--word-progress": progressPct,
+                        "--word-duration": `${token.duration}ms`,
                     },
+                    ...(token.isHtml ? { dangerouslySetInnerHTML: { __html: token.html } } : {}),
                 },
-                word
+                token.isHtml ? null : token.word
             );
         });
     }
 
-    return react.createElement(KaraokeActiveLine, { text, startTime });
+    return react.createElement(KaraokeActiveLine, {
+        tokens: displayTokens,
+        lineKey: `${startTime ?? 0}-${displayTokens.length}-${typeof text === "string" ? text.length : 0}`,
+    });
 };
+
+KaraokeLine.normalizeWords = normalizeKaraokeWords;
+KaraokeLine.resolveDisplayTokens = resolveKaraokeDisplayTokens;
+KaraokeLine.computeWordState = computeWordState;
 
 const SearchBar = class SearchBar extends react.Component {
     constructor() {

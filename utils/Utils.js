@@ -157,9 +157,13 @@ const Utils = {
 
 		// Create cache key from lyrics text (prefer originalText if any line has been translated)
 		const hasOriginalText = lyrics.some((line) => line?.originalText);
-		const rawLyrics = hasOriginalText
-			? lyrics.map((line) => line?.originalText || line?.text || "").join(" ")
-			: lyrics.map((line) => line?.text || "").join(" ");
+		const extractLineText = (line) => {
+			const val = hasOriginalText ? line?.originalText || line?.text : line?.text;
+			if (typeof val === "string") return val;
+			if (Array.isArray(val)) return val.map((w) => w?.word || "").join("");
+			return "";
+		};
+		const rawLyrics = lyrics.map(extractLineText).join(" ");
 
 		const cacheKey = rawLyrics.substring(0, 200); // Use first 200 chars as cache key
 

@@ -836,7 +836,7 @@ const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, i
                         className: "lyrics-lyricsContainer-SyncedContent",
                         ref: lyricContentEle,
                     },
-                    lyricWithEmptyLines.map(({ text, lineNumber, startTime, originalText, text2, rawIndex, isIntro }, i) => {
+                    lyricWithEmptyLines.map(({ text, lineNumber, startTime, endTime, words, originalText, text2, rawIndex, isIntro }, i) => {
                         const isActive = i === activeLineIndex;
                         if (isEmptySpacerLine({ text, rawIndex, isIntro })) {
                             return react.createElement("div", {
@@ -899,14 +899,28 @@ const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, i
                                 },
                                 onContextMenu: createLineContextHandler(setContextMenuState, lyrics, rawIndex, subText),
                             },
-                            react.createElement(
-                                "p",
-                                {
-                                    // For Furigana/Hiragana HTML strings
-                                    ...(typeof mainText === "string" && !isKara ? { dangerouslySetInnerHTML: { __html: Utils.rubyTextToHTML(mainText) } } : {}),
-                                },
-                                !isKara ? (typeof mainText === "string" ? null : mainText) : react.createElement(KaraokeLine, { text: mainText, startTime, isActive })
-                            ),
+                            (() => {
+                                const lineWords = Array.isArray(words) && words.length > 0 ? words : (Array.isArray(text) ? text : null);
+                                const renderKaraoke = Boolean(isKara && lineWords);
+                                return react.createElement(
+                                    "p",
+                                    {
+                                        // For Furigana/Hiragana HTML strings
+                                        ...(typeof mainText === "string" && !renderKaraoke
+                                            ? { dangerouslySetInnerHTML: { __html: Utils.rubyTextToHTML(mainText) } }
+                                            : {}),
+                                    },
+                                    !renderKaraoke
+                                        ? (typeof mainText === "string" ? null : mainText)
+                                        : react.createElement(KaraokeLine, {
+                                              words: lineWords,
+                                              text: mainText,
+                                              startTime,
+                                              endTime,
+                                              isActive,
+                                          })
+                                );
+                            })(),
                             (() => {
                                 if (!subText) return null;
                                 const subProps = {
@@ -1001,7 +1015,7 @@ const SyncedExpandedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copy
                 className: "lyrics-lyricsContainer-SyncedContent",
                 ref: contentRef,
             },
-            padded.map(({ text, startTime, originalText, text2, rawIndex, isIntro }, i) => {
+            padded.map(({ text, startTime, endTime, words, originalText, text2, rawIndex, isIntro }, i) => {
                 const isActive = !isReallySynced || i === activeLineIndex;
                 if (isEmptySpacerLine({ text, rawIndex, isIntro })) {
                     return react.createElement("div", {
@@ -1064,14 +1078,28 @@ const SyncedExpandedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copy
                         },
                         onContextMenu: createLineContextHandler(setContextMenuState, lyrics, rawIndex, subText),
                     },
-                    react.createElement(
-                        "p",
-                        {
-                            // For Furigana/Hiragana HTML strings
-                            ...(typeof mainText === "string" && !isKara ? { dangerouslySetInnerHTML: { __html: Utils.rubyTextToHTML(mainText) } } : {}),
-                        },
-                        !isKara ? (typeof mainText === "string" ? null : mainText) : react.createElement(KaraokeLine, { text: mainText, startTime, isActive })
-                    ),
+                    (() => {
+                        const lineWords = Array.isArray(words) && words.length > 0 ? words : (Array.isArray(text) ? text : null);
+                        const renderKaraoke = Boolean(isKara && lineWords);
+                        return react.createElement(
+                            "p",
+                            {
+                                // For Furigana/Hiragana HTML strings
+                                ...(typeof mainText === "string" && !renderKaraoke
+                                    ? { dangerouslySetInnerHTML: { __html: Utils.rubyTextToHTML(mainText) } }
+                                    : {}),
+                            },
+                            !renderKaraoke
+                                ? (typeof mainText === "string" ? null : mainText)
+                                : react.createElement(KaraokeLine, {
+                                      words: lineWords,
+                                      text: mainText,
+                                      startTime,
+                                      endTime,
+                                      isActive,
+                                  })
+                        );
+                    })(),
                     subText && react.createElement("p", {
                         className: "lyrics-lyricsContainer-LyricsLine-sub",
                         style: {

@@ -86,9 +86,11 @@ const ProviderLRCLIB = (() => {
 				if (!artistOk && !(scriptMismatch && titleSim >= 0.85 && delta < 5)) continue;
 			}
 
+			const wordBonus = (item.hasWordSync || item.lyricsfile) && (item.syncedLyrics || item.lyricsfile) && delta < 5 ? 1 : 0;
 			const syncBonus = item.syncedLyrics && delta < 5 ? 1 : 0;
 			scored.push({
 				item,
+				wordBonus,
 				syncBonus,
 				artistOk: artistOk ? 1 : 0,
 				titleSim,
@@ -98,6 +100,7 @@ const ProviderLRCLIB = (() => {
 
 		if (scored.length === 0) return null;
 		scored.sort((a, b) =>
+			b.wordBonus - a.wordBonus ||
 			b.syncBonus - a.syncBonus ||
 			b.artistOk - a.artistOk ||
 			b.titleSim - a.titleSim ||
@@ -123,12 +126,18 @@ const ProviderLRCLIB = (() => {
 			.map((key) => `${key}=${encodeURIComponent(params[key])}`)
 			.join("&")}`;
 
+		const hasWordSync = (item) => Boolean(item && (item.hasWordSync || item.lyricsfile));
+		let exactFallback = null;
+
 		try {
 			const body = await fetch(finalURL);
 			if (body.status === 200) {
 				const exact = await body.json();
 				if (exact && (exact.syncedLyrics || exact.plainLyrics || exact.instrumental)) {
-					return exact;
+					if (hasWordSync(exact) || exact.instrumental) {
+						return exact;
+					}
+					exactFallback = exact;
 				}
 			}
 		} catch (_) { }
@@ -139,7 +148,7 @@ const ProviderLRCLIB = (() => {
 			const searchRes = await fetch(searchURL);
 			if (searchRes.status === 200) {
 				const best = pickBestMatch(await searchRes.json(), info, cleanTitle, durr);
-				if (best) return best;
+				if (best && (!exactFallback || hasWordSync(best))) return best;
 			}
 		} catch (_) { }
 
@@ -149,9 +158,11 @@ const ProviderLRCLIB = (() => {
 			const trackSearchRes = await fetch(trackSearchURL);
 			if (trackSearchRes.status === 200) {
 				const best = pickBestMatch(await trackSearchRes.json(), info, cleanTitle, durr, { strictTrackOnly: true });
-				if (best) return best;
+				if (best && (!exactFallback || hasWordSync(best))) return best;
 			}
 		} catch (_) { }
+
+		if (exactFallback) return exactFallback;
 
 		return {
 			error: "Request error: Track wasn't found",

@@ -387,13 +387,20 @@ const ManualSearchModal = (() => {
                         copyright = "网易云音乐 (NetEase Cloud Music)";
                     } else if (item.provider === "lrclib") {
                         const rawItem = item.raw;
-                        const lrcContent = rawItem.syncedLyrics || rawItem.plainLyrics;
-                        if (!lrcContent?.trim()) {
-                            throw new Error("No lyrics found on LRCLIB for this track");
+                        if (rawItem.lyricsfile && typeof Lyricsfile !== "undefined") {
+                            const parsedYaml = await Lyricsfile.parseYaml(rawItem.lyricsfile, info?.duration || 0);
+                            synced = parsedYaml?.synced || null;
+                            unsynced = parsedYaml?.unsynced || parsedYaml?.synced || null;
                         }
-                        const parsed = Utils.parseLocalLyrics(lrcContent);
-                        synced = rawItem.syncedLyrics ? parsed.synced : null;
-                        unsynced = parsed.unsynced || parsed.synced;
+                        if (!synced && !unsynced) {
+                            const lrcContent = rawItem.syncedLyrics || rawItem.plainLyrics;
+                            if (!lrcContent?.trim()) {
+                                throw new Error("No lyrics found on LRCLIB for this track");
+                            }
+                            const parsed = Utils.parseLocalLyrics(lrcContent);
+                            synced = rawItem.syncedLyrics ? parsed.synced : null;
+                            unsynced = parsed.unsynced || parsed.synced;
+                        }
                         copyright = "lrclib.net";
                     } else if (item.provider === "musixmatch") {
                         let token = CONFIG.providers?.musixmatch?.token || localStorage.getItem("lyrics-plus:provider:musixmatch:token");
@@ -416,6 +423,36 @@ const ManualSearchModal = (() => {
                         if (!body) throw new Error("Failed to load subtitles from Musixmatch");
 
                         synced = ProviderMusixmatch.getSynced(body);
+                        const mxmKaraoke = ProviderMusixmatch.getKaraoke?.(body);
+                        if (mxmKaraoke?.length) {
+                            if (synced?.length) {
+                                synced = synced.map((line, idx) => {
+                                    const direct = mxmKaraoke[idx];
+                                    const matched =
+                                        direct && Math.abs((line.startTime ?? 0) - (direct.startTime ?? 0)) <= 1500
+                                            ? direct
+                                            : mxmKaraoke.find((k) => Math.abs((line.startTime ?? 0) - (k.startTime ?? 0)) <= 800);
+                                    return matched?.words
+                                        ? {
+                                              ...line,
+                                              words: matched.words,
+                                              ...(typeof line.endTime !== "number" && typeof matched.endTime === "number"
+                                                  ? { endTime: matched.endTime }
+                                                  : {}),
+                                          }
+                                        : line;
+                                });
+                            } else {
+                                synced = mxmKaraoke.map((line) => ({
+                                    text: line.originalText || (Array.isArray(line.text) ? line.text.map((w) => w.word).join("") : "♪"),
+                                    originalText: line.originalText || (Array.isArray(line.text) ? line.text.map((w) => w.word).join("") : "♪"),
+                                    startTime: line.startTime,
+                                    ...(typeof line.endTime === "number" ? { endTime: line.endTime } : {}),
+                                    words: line.words || line.text,
+                                    ...(line.performer ? { performer: line.performer } : {}),
+                                }));
+                            }
+                        }
                         unsynced = synced || ProviderMusixmatch.getUnsynced(body);
                         copyright = "Musixmatch";
                     } else if (item.provider === "spotify") {
@@ -445,10 +482,31 @@ const ManualSearchModal = (() => {
                         }, 30 * 24 * 60 * 60 * 1000).catch(() => {});
                     }
 
+                    const karaoke =
+                        Array.isArray(synced) && synced.some((line) => line?.words?.length)
+                            ? synced.map((line) => {
+                                  const words = line.words || [
+                                      {
+                                          word: line.text || "♪",
+                                          startTime: line.startTime,
+                                          endTime: line.endTime ?? line.startTime,
+                                          time: Math.max(0, (line.endTime ?? line.startTime) - line.startTime),
+                                      },
+                                  ];
+                                  return {
+                                      startTime: line.startTime,
+                                      ...(typeof line.endTime === "number" ? { endTime: line.endTime } : {}),
+                                      text: words,
+                                      words,
+                                      originalText: line.originalText || line.text || "♪",
+                                  };
+                              })
+                            : null;
                     onFound?.({
                         uri: info?.uri || "",
                         provider: item.provider,
                         copyright: copyright,
+                        karaoke,
                         synced,
                         unsynced,
                         genius: null,
