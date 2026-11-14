@@ -1671,10 +1671,20 @@ input[type="range"].lp-range::-moz-range-track {
 .lyrics-idling-indicator {
   display: flex;
   align-items: center;
-  justify-content: var(--lyrics-align-text);
-  gap: calc(var(--lyrics-font-size) / 4);
   min-height: calc(var(--lyrics-font-size) * var(--lyrics-line-height, 1.25));
   position: relative;
+}
+
+.lyrics-idling-indicator:hover {
+  background-color: transparent !important;
+}
+
+.lyrics-idling-indicator__dots {
+  display: flex;
+  align-items: center;
+  justify-content: var(--lyrics-align-text);
+  gap: calc(var(--lyrics-font-size) / 4);
+  width: 100%;
 }
 
 .lyrics-idling-indicator-hidden {
@@ -1745,30 +1755,15 @@ input[type="range"].lp-range::-moz-range-track {
   }
 }
 
-@keyframes idlingDrop {
-  0% {
-    opacity: 1;
-    transform: translateY(0) scale(0.7);
-  }
-
-  100% {
-    transform: translateY(200%) scale(0.2);
-    opacity: 0;
-  }
-}
-
-.lyrics-idling-indicator.lyrics-idling-indicator-exiting .lyrics-idling-indicator__circle:nth-child(1) {
-  animation: idlingDrop 0.4s cubic-bezier(0.4, 0, 0.6, 1) 0s forwards !important;
+.lyrics-idling-indicator.lyrics-idling-indicator-exiting .lyrics-idling-indicator__circle {
   pointer-events: none;
 }
 
-.lyrics-idling-indicator.lyrics-idling-indicator-exiting .lyrics-idling-indicator__circle:nth-child(2) {
-  animation: idlingDrop 0.4s cubic-bezier(0.4, 0, 0.6, 1) 0.12s forwards !important;
-  pointer-events: none;
-}
-
-.lyrics-idling-indicator.lyrics-idling-indicator-exiting .lyrics-idling-indicator__circle:nth-child(3) {
-  animation: idlingDrop 0.4s cubic-bezier(0.4, 0, 0.6, 1) 0.24s forwards !important;
+.lyrics-idling-indicator.lyrics-idling-indicator-exited .lyrics-idling-indicator__circle {
+  opacity: 0;
+  transform: scale(0);
+  animation: none !important;
+  transition: none !important;
   pointer-events: none;
 }
 

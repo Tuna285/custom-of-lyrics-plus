@@ -29,31 +29,159 @@ const CreditFooter = react.memo(({ provider, copyright }) => {
     );
 });
 
-// Renders the 3-dot break indicator; memoized on discrete stage (0..3) instead of raw frame progress
+const IDLE_RETURN_MS = 260;
+const IDLE_SHRINK_MS = 520;
+const IDLE_DOT_STAGGER_MS = 190;
+
+// Renders the 3-dot break indicator with discrete stage progression (0..3), wave-to-rest floating sequential exit, and seekKey reset
 const IdlingIndicator = react.memo(react.forwardRef(({
     isActive = false,
     stage = 0,
     delay = 0,
-    positionIndex = 0,
-    animationIndex = 1,
     blurIndex = 0,
     isPadding = false,
-    isExiting = false
+    isExiting = false,
+    isExited = false,
+    seekKey = 0,
 }, ref) => {
-    const className = `lyrics-idling-indicator lyrics-lyricsContainer-LyricsLine${isActive ? " lyrics-lyricsContainer-LyricsLine-active" : ""}${isPadding ? " lyrics-lyricsContainer-LyricsLine-paddingLine" : ""}${isExiting ? " lyrics-idling-indicator-exiting" : ""}`;
+    const className = `lyrics-idling-indicator lyrics-lyricsContainer-LyricsLine${isActive ? " lyrics-lyricsContainer-LyricsLine-active" : ""}${isPadding ? " lyrics-lyricsContainer-LyricsLine-paddingLine" : ""}${isExiting ? " lyrics-idling-indicator-exiting" : ""}${isExited ? " lyrics-idling-indicator-exited" : ""}`;
     const style = {
-        "--position-index": positionIndex,
-        "--animation-index": animationIndex,
         "--blur-index": blurIndex,
         "--indicator-delay": `${delay}ms`,
     };
 
+    const circleRefs = useRef([null, null, null]);
+    const exitAnimsRef = useRef([]);
+    const exitTimersRef = useRef([]);
+
+    const cancelExitAnimations = useCallback(() => {
+        const timers = exitTimersRef.current;
+        if (timers.length) {
+            for (let i = 0; i < timers.length; i++) {
+                clearTimeout(timers[i]);
+            }
+            exitTimersRef.current = [];
+        }
+        const anims = exitAnimsRef.current;
+        if (!anims.length) return;
+        for (let i = 0; i < anims.length; i++) {
+            try {
+                anims[i].cancel();
+            } catch (_) {}
+        }
+        exitAnimsRef.current = [];
+    }, []);
+
+    react.useLayoutEffect(() => {
+        cancelExitAnimations();
+        if (!isExiting || isExited) return;
+
+        let active = true;
+        const dotDurationMs = IDLE_RETURN_MS + IDLE_SHRINK_MS;
+        const returnOffset = IDLE_RETURN_MS / dotDurationMs;
+        const circles = circleRefs.current;
+
+        const startDotExit = (el) => {
+            if (!active || !el || typeof el.animate !== "function") return;
+            const cs = typeof getComputedStyle === "function" ? getComputedStyle(el) : null;
+            const parsedOpacity = cs ? parseFloat(cs.opacity) : NaN;
+            const live = {
+                transform: cs?.transform && cs.transform !== "none" ? cs.transform : "scale(0.7) translateY(0px)",
+                opacity: Number.isFinite(parsedOpacity) ? parsedOpacity : 1,
+                filter: cs?.filter && cs.filter !== "none" ? cs.filter : "brightness(1)",
+                boxShadow: cs?.boxShadow && cs.boxShadow !== "none" ? cs.boxShadow : "0 0 0 rgba(255, 255, 255, 0)",
+            };
+
+            // Decouple gentle sine size shrink from late-tapering opacity so each dot floats smoothly out while keeping beat readability
+            const motionAnim = el.animate(
+                [
+                    {
+                        offset: 0,
+                        transform: live.transform,
+                        filter: live.filter,
+                        boxShadow: live.boxShadow,
+                        easing: "cubic-bezier(0.33, 1, 0.68, 1)",
+                    },
+                    {
+                        offset: returnOffset,
+                        transform: "scale(0.7) translateY(0px)",
+                        filter: "brightness(1)",
+                        boxShadow: "0 0 0 rgba(255, 255, 255, 0)",
+                        easing: "cubic-bezier(0.37, 0, 0.63, 1)",
+                    },
+                    {
+                        offset: 1,
+                        transform: "scale(0) translateY(0px)",
+                        filter: "brightness(1)",
+                        boxShadow: "0 0 0 rgba(255, 255, 255, 0)",
+                    },
+                ],
+                { duration: dotDurationMs, fill: "forwards" }
+            );
+            const opacityAnim = el.animate(
+                [
+                    {
+                        offset: 0,
+                        opacity: live.opacity,
+                        easing: "cubic-bezier(0.33, 1, 0.68, 1)",
+                    },
+                    {
+                        offset: returnOffset,
+                        opacity: 1,
+                        easing: "cubic-bezier(0.5, 0, 0.75, 1)",
+                    },
+                    {
+                        offset: 1,
+                        opacity: 0,
+                    },
+                ],
+                { duration: dotDurationMs, fill: "forwards" }
+            );
+            exitAnimsRef.current.push(motionAnim, opacityAnim);
+        };
+
+        for (let i = 0; i < circles.length; i++) {
+            const el = circles[i];
+            if (!el) continue;
+            const delayMs = i * IDLE_DOT_STAGGER_MS;
+            if (delayMs === 0) {
+                startDotExit(el);
+            } else {
+                exitTimersRef.current.push(setTimeout(() => startDotExit(el), delayMs));
+            }
+        }
+
+        return () => {
+            active = false;
+            cancelExitAnimations();
+        };
+    }, [isExiting, isExited, seekKey, cancelExitAnimations]);
+
     return react.createElement(
         "div",
         { className, style, ref },
-        react.createElement("div", { className: `lyrics-idling-indicator__circle${stage >= 1 ? " active" : ""}` }),
-        react.createElement("div", { className: `lyrics-idling-indicator__circle${stage >= 2 ? " active" : ""}` }),
-        react.createElement("div", { className: `lyrics-idling-indicator__circle${stage >= 3 ? " active" : ""}` })
+        react.createElement(
+            "div",
+            { className: "lyrics-idling-indicator__dots", key: seekKey },
+            react.createElement("div", {
+                className: `lyrics-idling-indicator__circle${stage >= 1 ? " active" : ""}`,
+                ref: (el) => {
+                    circleRefs.current[0] = el;
+                },
+            }),
+            react.createElement("div", {
+                className: `lyrics-idling-indicator__circle${stage >= 2 ? " active" : ""}`,
+                ref: (el) => {
+                    circleRefs.current[1] = el;
+                },
+            }),
+            react.createElement("div", {
+                className: `lyrics-idling-indicator__circle${stage >= 3 ? " active" : ""}`,
+                ref: (el) => {
+                    circleRefs.current[2] = el;
+                },
+            })
+        )
     );
 }));
 
