@@ -470,6 +470,22 @@ const isEmptySpacerLine = (line) => {
     return !line.text;
 };
 
+const getElementTopInContainer = (container, el) => {
+    if (!el) return 0;
+    let top = 0;
+    let node = el;
+    // Walk offsetParent chain up to container so temporary transform/will-change on SyncedContent
+    // never drops SyncedSpacer-top from target.offsetTop.
+    while (node && node !== container) {
+        if (container && typeof container.contains === "function" && !container.contains(node)) {
+            break;
+        }
+        top += node.offsetTop || 0;
+        node = node.offsetParent;
+    }
+    return top;
+};
+
 const computeCenteredScrollTop = (containerHeight, elementTop, elementHeight, positionPercent = 50) => {
     const viewport = Number.isFinite(containerHeight) ? Math.max(0, containerHeight) : 0;
     const top = Number.isFinite(elementTop) ? elementTop : 0;
@@ -480,10 +496,10 @@ const computeCenteredScrollTop = (containerHeight, elementTop, elementHeight, po
 };
 
 const AUTO_SNAP_DELAY_MS = 2500;
-const SPRING_OMEGA = 8.4;
+const SPRING_OMEGA = 9.2;
 const SPRING_SETTLE_EPSILON = 0.08;
 const SPRING_VELOCITY_EPSILON = 1.5;
-const SPRING_MAX_DURATION_SEC = 1.4;
+const SPRING_MAX_DURATION_SEC = 1.2;
 
 const getBlurTier = (distance) => Math.min(3, Math.abs(distance || 0));
 
@@ -529,7 +545,7 @@ const evaluateCriticallyDampedSpring = (initialOffset, initialVelocity, elapsedS
 const shouldUseSpringScroll = ({ behavior, delta, velocity = 0, viewportHeight, reducedMotion, canAnimate }) => {
     if (behavior !== "smooth" || reducedMotion || !canAnimate) return false;
     const absDelta = Math.abs(delta || 0);
-    const maxSmoothJump = Math.max((viewportHeight || 0) * 0.6, 420);
+    const maxSmoothJump = Math.max((viewportHeight || 0) * 1.15, 650);
     return (absDelta >= 0.5 || Math.abs(velocity || 0) > SPRING_VELOCITY_EPSILON) && absDelta <= maxSmoothJump;
 };
 
@@ -658,7 +674,7 @@ const useAutoSnapScroller = ({
         if (!container || !target) return false;
         const rawTop = computeCenteredScrollTop(
             container.clientHeight,
-            target.offsetTop,
+            getElementTopInContainer(container, target),
             target.offsetHeight,
             positionPercent
         );
@@ -844,7 +860,7 @@ const useAutoSnapScroller = ({
                 if (!viewportChanged && hasInitialCenteredRef.current && target && activeSpring) {
                     const rawUpdatedTop = computeCenteredScrollTop(
                         nextHeight,
-                        target.offsetTop,
+                        getElementTopInContainer(container, target),
                         target.offsetHeight,
                         positionPercent
                     );
@@ -1271,7 +1287,8 @@ const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, i
                                 key: lineNumber ?? i,
                                 onClick: () => {
                                     if (startTime) {
-                                        resetUserScroll("smooth");
+                                        const jumpMs = Math.abs(startTime - getSyncedPlaybackPosition());
+                                        resetUserScroll(jumpMs >= IDLE_SEEK_THRESHOLD_MS ? null : "smooth");
                                         Spicetify.Player.seek(startTime);
                                     }
                                 },
@@ -1437,7 +1454,8 @@ const SyncedExpandedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copy
                         key: i,
                         onClick: () => {
                             if (isReallySynced && startTime) {
-                                resetUserScroll("smooth");
+                                const jumpMs = Math.abs(startTime - getSyncedPlaybackPosition());
+                                resetUserScroll(jumpMs >= IDLE_SEEK_THRESHOLD_MS ? null : "smooth");
                                 Spicetify.Player.seek(startTime);
                             }
                         },

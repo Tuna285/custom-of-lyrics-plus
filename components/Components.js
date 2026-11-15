@@ -682,10 +682,9 @@ const resolveKaraokeDisplayTokens = (tokens, textProp, lineStartTime = 0, lineEn
 const KARAOKE_LINE_RELEASE_MS = 340;
 const KARAOKE_PEAK_LIFT_EM = -0.10;
 const KARAOKE_DEFAULT_BPM = 96;
-const KARAOKE_RISE_MIN_MS = 130;
-const KARAOKE_RISE_MAX_MS = 230;
-const KARAOKE_FALL_MIN_MS = 500;
-const KARAOKE_FALL_MAX_MS = 640;
+const KARAOKE_FULL_PEAK_MIN_MS = 520;
+const KARAOKE_RISE_SHARE = 0.40;
+const KARAOKE_FALL_SHARE = 0.40;
 
 const clampKaraokeBpm = (tempoBpm) => {
     const bpm = Number(tempoBpm);
@@ -694,14 +693,6 @@ const clampKaraokeBpm = (tempoBpm) => {
 };
 
 const getKaraokeTempoScale = (tempoBpm) => Math.max(0.76, Math.min(1.65, 108 / clampKaraokeBpm(tempoBpm)));
-
-const computeKaraokeRiseMs = (durMs, tempoScale) => {
-    const riseMin = Math.round(KARAOKE_RISE_MIN_MS * tempoScale);
-    const riseMax = Math.round(KARAOKE_RISE_MAX_MS * tempoScale);
-    return durMs <= 220
-        ? Math.max(Math.round(105 * tempoScale), Math.min(riseMax, durMs * 0.5))
-        : Math.min(riseMax, Math.max(riseMin, durMs * 0.34));
-};
 
 const countVisibleGlyphs = (str) => Array.from(String(str || "").replace(/\s+/g, "")).length || 1;
 
@@ -788,9 +779,7 @@ const computeWordState = (
     groupStart = wordStart,
     groupEnd = wordEnd,
     liftScale = 1,
-    tempoBpm = KARAOKE_DEFAULT_BPM,
-    nextGroupStart = null,
-    nextGroupEnd = null
+    tempoBpm = KARAOKE_DEFAULT_BPM
 ) => {
     const dur = wordEnd - wordStart;
     let progress;
@@ -831,39 +820,23 @@ const computeWordState = (
     const isSung = pos >= wordEnd;
 
     let rawLift = 0;
-    if (gElapsed >= 0) {
-        const clampedBpm = clampKaraokeBpm(tempoBpm);
-        const tempoScale = getKaraokeTempoScale(clampedBpm);
-        const riseMs = computeKaraokeRiseMs(gDur, tempoScale);
-        // Hold peak until the following visible word/group reaches its peak (Method B overlapping handoff),
-        // dropping cleanly right at gDur on final words or across wide mid-line rests.
-        let fallStartMs = Math.max(riseMs, gDur);
-        if (Number.isFinite(nextGroupStart) && Number.isFinite(nextGroupEnd)) {
-            const gapToNext = nextGroupStart - gEnd;
-            const maxHandoffGapMs = Math.round(280 * tempoScale);
-            if (gapToNext <= maxHandoffGapMs) {
-                const nextDur = Math.max(0, nextGroupEnd - nextGroupStart);
-                const nextRiseMs = computeKaraokeRiseMs(nextDur, tempoScale);
-                fallStartMs = Math.max(fallStartMs, (nextGroupStart + nextRiseMs) - gStart);
-            }
-        }
-        const fallMin = Math.round(KARAOKE_FALL_MIN_MS * tempoScale);
-        const fallMax = Math.round(KARAOKE_FALL_MAX_MS * tempoScale);
-        const fallMs = Math.min(fallMax, Math.max(fallMin, Math.round((460 + gDur * 0.14) * tempoScale)));
+    if (gElapsed >= 0 && gDur > 40 && gElapsed < gDur) {
+        const tempoScale = getKaraokeTempoScale(tempoBpm);
+        const fullPeakMinMs = Math.round(KARAOKE_FULL_PEAK_MIN_MS * Math.max(0.80, Math.min(1.25, tempoScale)));
+        // Short words lacking time to reach full apex peak proportionally lower, keeping every phrase 100% synced in its own active window
+        const durLiftScale = Math.min(1, Math.pow(gDur / fullPeakMinMs, 0.85));
+        const peakLift = KARAOKE_PEAK_LIFT_EM * durLiftScale;
+        const u = gElapsed / gDur;
 
-        if (gElapsed < riseMs) {
-            const u = gElapsed / riseMs;
-            const liftCurve = 0.5 * (1 - Math.cos(Math.PI * Math.pow(u, 0.85)));
-            rawLift = KARAOKE_PEAK_LIFT_EM * liftCurve;
-        } else if (gElapsed < fallStartMs) {
-            rawLift = KARAOKE_PEAK_LIFT_EM;
-        } else if (gElapsed < fallStartMs + fallMs) {
-            const s = (gElapsed - fallStartMs) / fallMs;
-            const springAlpha = 1.95;
-            const springOmega = 2.25 * Math.PI;
-            const rawSpring = Math.exp(-springAlpha * s) * (Math.cos(springOmega * s) + (springAlpha / springOmega) * Math.sin(springOmega * s));
-            const tailFade = s > 0.78 ? Math.pow(Math.cos(((s - 0.78) / 0.22) * Math.PI * 0.5), 2) : 1;
-            rawLift = KARAOKE_PEAK_LIFT_EM * rawSpring * tailFade;
+        if (u < KARAOKE_RISE_SHARE) {
+            const r = u / KARAOKE_RISE_SHARE;
+            rawLift = peakLift * 0.5 * (1 - Math.cos(Math.PI * Math.pow(r, 0.88)));
+        } else if (u < KARAOKE_RISE_SHARE + KARAOKE_FALL_SHARE) {
+            const p = (u - KARAOKE_RISE_SHARE) / KARAOKE_FALL_SHARE;
+            rawLift = peakLift * Math.cos(Math.PI * 0.5 * Math.pow(p, 1.55));
+        } else {
+            const q = (u - (KARAOKE_RISE_SHARE + KARAOKE_FALL_SHARE)) / (1 - KARAOKE_RISE_SHARE - KARAOKE_FALL_SHARE);
+            rawLift = -peakLift * 0.34 * Math.sin(2 * Math.PI * q) * Math.pow(1 - q, 0.72);
         }
     }
 
@@ -897,8 +870,6 @@ const getKaraokeTokenAppearance = (token, pos, lineRelease = 0, tempoBpm = KARAO
     const glyphCount = hasVisibleChar ? countVisibleGlyphs(token.word) : 1;
     const groupStart = Number.isFinite(token.groupStart) ? token.groupStart : token.wordStart;
     const groupEnd = Number.isFinite(token.groupEnd) ? token.groupEnd : token.wordEnd;
-    const nextGroupStart = Number.isFinite(token.nextGroupStart) ? token.nextGroupStart : null;
-    const nextGroupEnd = Number.isFinite(token.nextGroupEnd) ? token.nextGroupEnd : null;
     const liftScale = getTokenLiftScale(token, glyphCount);
     const state = computeWordState(
         pos,
@@ -909,9 +880,7 @@ const getKaraokeTokenAppearance = (token, pos, lineRelease = 0, tempoBpm = KARAO
         groupStart,
         groupEnd,
         liftScale,
-        tempoBpm,
-        nextGroupStart,
-        nextGroupEnd
+        tempoBpm
     );
     const isActiveCurrent = hasVisibleChar && state.isCurrent;
     const isActiveSung = hasVisibleChar && state.isSung;
