@@ -594,7 +594,7 @@ const useAutoSnapScroller = ({
         if (targetIdx < 0) return;
 
         const movingDown = deltaPx >= 0;
-        const nudgePx = movingDown ? 2.8 : -2.8;
+        const nudgePx = movingDown ? 1.8 : -1.8;
         const startIdx = Math.max(0, targetIdx - 2);
         const endIdx = Math.min(lines.length - 1, targetIdx + 5);
         const created = [];
@@ -1375,7 +1375,7 @@ const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, i
                                 nextTimedStart,
                                 tempoBpm: effectiveTempoBpm,
                                 isActive,
-                                keepSyncAlive: animationIndex >= -4 && animationIndex <= 0,
+                                keepSyncAlive: animationIndex >= -4 && animationIndex <= 2,
                                 isKara,
                                 speakerLabel: vMeta.showSpeakerLabel,
                                 bgVocal,
@@ -1543,7 +1543,7 @@ const SyncedExpandedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copy
                         nextTimedStart,
                         tempoBpm: effectiveTempoBpm,
                         isActive,
-                        keepSyncAlive: isReallySynced && animationIndex >= -4 && animationIndex <= 0,
+                        keepSyncAlive: isReallySynced && animationIndex >= -4 && animationIndex <= 2,
                         isKara,
                         speakerLabel: vMeta.showSpeakerLabel,
                         bgVocal,
