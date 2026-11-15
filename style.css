@@ -1013,7 +1013,9 @@ div.lyrics-tabBar-headerItemLink {
   .lyrics-lyricsContainer-LyricsLine:not(.lyrics-lyricsContainer-LyricsLine-active)
   .lyrics-lyricsContainer-Karaoke-Word {
   color: inherit;
-  transition: color 0.48s cubic-bezier(0.37, 0, 0.63, 1);
+  transition:
+    color 0.48s cubic-bezier(0.37, 0, 0.63, 1),
+    opacity 0.56s cubic-bezier(0.37, 0, 0.63, 1);
 }
 
 .lyrics-lyricsContainer-SyncedLyrics
