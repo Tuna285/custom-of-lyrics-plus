@@ -998,6 +998,31 @@ div.lyrics-tabBar-headerItemLink {
   color: var(--lyrics-color-active);
 }
 
+.lyrics-lyricsContainer-SyncedLyrics
+  .lyrics-lyricsContainer-LyricsLine:not(.lyrics-lyricsContainer-LyricsLine-active)
+  .lyrics-lyricsContainer-Karaoke-LineFallback,
+.lyrics-lyricsContainer-SyncedLyrics
+  .lyrics-lyricsContainer-LyricsLine:not(.lyrics-lyricsContainer-LyricsLine-active)
+  .lyrics-lyricsContainer-Karaoke-Word,
+.lyrics-lyricsContainer-UnsyncedLyricsPage.is-synced
+  .lyrics-lyricsContainer-LyricsLine:not(.lyrics-lyricsContainer-LyricsLine-active)
+  .lyrics-lyricsContainer-Karaoke-LineFallback,
+.lyrics-lyricsContainer-UnsyncedLyricsPage.is-synced
+  .lyrics-lyricsContainer-LyricsLine:not(.lyrics-lyricsContainer-LyricsLine-active)
+  .lyrics-lyricsContainer-Karaoke-Word {
+  color: inherit;
+  transition: color 0.48s cubic-bezier(0.37, 0, 0.63, 1);
+}
+
+.lyrics-lyricsContainer-SyncedLyrics
+  .lyrics-lyricsContainer-LyricsLine:not(.lyrics-lyricsContainer-LyricsLine-active)
+  .lyrics-lyricsContainer-Karaoke-Word.is-singing-overlap,
+.lyrics-lyricsContainer-UnsyncedLyricsPage.is-synced
+  .lyrics-lyricsContainer-LyricsLine:not(.lyrics-lyricsContainer-LyricsLine-active)
+  .lyrics-lyricsContainer-Karaoke-Word.is-singing-overlap {
+  color: var(--lyrics-color-active);
+}
+
 .lyrics-lyricsContainer-LyricsLine a {
   background-color: transparent;
   transition: background-color 0.25s cubic-bezier(0, 0, 0, 1);

@@ -991,15 +991,32 @@ const expandFallbackDisplayTokens = (fallbackToken) => {
     }));
 };
 
-const renderKaraokeWordList = (tokens, pos, lineRelease, lineAlpha, keyPrefix = "", wordRefs = null, tempoBpm = KARAOKE_DEFAULT_BPM) =>
-    tokens.map((token, index) => {
+const getTokenRangeBounds = (tokens) => {
+    let firstStart = Infinity;
+    let lastEnd = -Infinity;
+    for (let i = 0; i < tokens.length; i++) {
+        const t = tokens[i];
+        if (!t) continue;
+        const s = Number.isFinite(t.groupStart) ? t.groupStart : t.wordStart;
+        const e = Number.isFinite(t.groupEnd) ? t.groupEnd : t.wordEnd;
+        if (Number.isFinite(s) && s < firstStart) firstStart = s;
+        if (Number.isFinite(e) && e > lastEnd) lastEnd = e;
+    }
+    return { firstStart, lastEnd };
+};
+
+const renderKaraokeWordList = (tokens, pos, lineRelease, lineAlpha, keyPrefix = "", wordRefs = null, tempoBpm = KARAOKE_DEFAULT_BPM, isLineActive = true) => {
+    const { firstStart, lastEnd } = getTokenRangeBounds(tokens);
+    const isSingingOverlap = !isLineActive && Number.isFinite(firstStart) && Number.isFinite(lastEnd) && pos >= firstStart && pos < lastEnd;
+    return tokens.map((token, index) => {
         const { state, className } = getKaraokeTokenAppearance(token, pos, lineRelease, tempoBpm);
+        const finalClassName = isSingingOverlap ? `${className} is-singing-overlap` : className;
         return react.createElement(
             "span",
             {
                 key: `${keyPrefix}${index}`,
                 ...(wordRefs ? { ref: (el) => { wordRefs.current[index] = el; } } : {}),
-                className,
+                className: finalClassName,
                 style: {
                     "--word-progress": state.progressPct,
                     "--word-mask-start": state.maskStartPct,
@@ -1015,10 +1032,13 @@ const renderKaraokeWordList = (tokens, pos, lineRelease, lineAlpha, keyPrefix = 
             token.isHtml ? null : token.word
         );
     });
+};
 
-const renderKaraokeTokens = ({ tokens, pos, nextLineStartTime, keyPrefix = "", wordRefs = null, fallbackTokens = null, tempoBpm = KARAOKE_DEFAULT_BPM }) => {
+const renderKaraokeTokens = ({ tokens, pos, nextLineStartTime, keyPrefix = "", wordRefs = null, fallbackTokens = null, tempoBpm = KARAOKE_DEFAULT_BPM, isLineActive = true }) => {
     const readyTokens = tokens.length === 1 && tokens[0]?.isLineFallback ? tokens : attachNextGroupTiming(tokens);
-    const { lineRelease, lineAlpha } = computeLineRelease(pos, readyTokens, nextLineStartTime);
+    const { lineRelease, lineAlpha } = isLineActive
+        ? computeLineRelease(pos, readyTokens, nextLineStartTime)
+        : { lineRelease: 0, lineAlpha: "1.000" };
     if (readyTokens.length === 1 && readyTokens[0]?.isLineFallback) {
         const expanded = fallbackTokens || expandFallbackDisplayTokens(readyTokens[0]);
         return react.createElement(
@@ -1028,24 +1048,29 @@ const renderKaraokeTokens = ({ tokens, pos, nextLineStartTime, keyPrefix = "", w
                 className: "lyrics-lyricsContainer-Karaoke-LineFallback",
                 style: { "--karaoke-line-alpha": lineAlpha },
             },
-            renderKaraokeWordList(expanded, pos, lineRelease, lineAlpha, `${keyPrefix}fb-`, wordRefs, tempoBpm)
+            renderKaraokeWordList(expanded, pos, lineRelease, lineAlpha, `${keyPrefix}fb-`, wordRefs, tempoBpm, isLineActive)
         );
     }
 
-    return renderKaraokeWordList(readyTokens, pos, lineRelease, lineAlpha, keyPrefix, wordRefs, tempoBpm);
+    return renderKaraokeWordList(readyTokens, pos, lineRelease, lineAlpha, keyPrefix, wordRefs, tempoBpm, isLineActive);
 };
 
-const KaraokeActiveLine = ({ tokens, lineKey, nextLineStartTime, tempoBpm }) => {
+const KaraokeActiveLine = ({ tokens, lineKey, nextLineStartTime, tempoBpm, isLineActive = true }) => {
     const wordRefs = useRef([]);
     const lastPosRef = useRef(null);
+    const settledBucketRef = useRef(null);
     const isLineFallback = tokens.length === 1 && Boolean(tokens[0]?.isLineFallback);
     const effectiveTokens = useMemo(
         () => (isLineFallback ? expandFallbackDisplayTokens(tokens[0]) : attachNextGroupTiming(tokens)),
         [isLineFallback, tokens]
     );
+    const { firstStart, lastEnd } = useMemo(() => getTokenRangeBounds(effectiveTokens), [effectiveTokens]);
 
     const syncWords = useCallback((pos) => {
-        const { lineRelease, lineAlpha } = computeLineRelease(pos, tokens, nextLineStartTime);
+        const { lineRelease, lineAlpha } = isLineActive
+            ? computeLineRelease(pos, tokens, nextLineStartTime)
+            : { lineRelease: 0, lineAlpha: "1.000" };
+        const isSingingOverlap = !isLineActive && Number.isFinite(firstStart) && Number.isFinite(lastEnd) && pos >= firstStart && pos < lastEnd;
         wordRefs.current.length = effectiveTokens.length;
         for (let i = 0; i < effectiveTokens.length; i++) {
             const el = wordRefs.current[i];
@@ -1062,12 +1087,14 @@ const KaraokeActiveLine = ({ tokens, lineKey, nextLineStartTime, tempoBpm }) => 
             el.classList.toggle("lyrics-lyricsContainer-Karaoke-WordActive", state.isStarted);
             el.classList.toggle("is-current", isActiveCurrent);
             el.classList.toggle("is-sung", isActiveSung);
+            el.classList.toggle("is-singing-overlap", isSingingOverlap);
         }
-    }, [tokens, effectiveTokens, nextLineStartTime, tempoBpm]);
+    }, [tokens, effectiveTokens, nextLineStartTime, tempoBpm, isLineActive, firstStart, lastEnd]);
 
     react.useLayoutEffect(() => {
         const pos = getSyncedPlaybackPosition();
         lastPosRef.current = pos;
+        settledBucketRef.current = null;
         syncWords(pos);
     }, [syncWords, lineKey]);
 
@@ -1076,6 +1103,15 @@ const KaraokeActiveLine = ({ tokens, lineKey, nextLineStartTime, tempoBpm }) => 
         const isPaused = typeof Spicetify !== "undefined" ? Spicetify.Player?.data?.is_paused : false;
         if (isPaused && nextPos === lastPosRef.current) return;
         lastPosRef.current = nextPos;
+        if (!isLineActive && Number.isFinite(firstStart) && Number.isFinite(lastEnd)) {
+            const settleEnd = lastEnd + KARAOKE_RELEASE_MAX_MS;
+            const bucket = nextPos < firstStart ? "before" : nextPos >= settleEnd ? "past" : null;
+            if (bucket && settledBucketRef.current === bucket) return;
+            syncWords(nextPos);
+            settledBucketRef.current = bucket;
+            return;
+        }
+        settledBucketRef.current = null;
         syncWords(nextPos);
     }, true);
 
@@ -1087,17 +1123,18 @@ const KaraokeActiveLine = ({ tokens, lineKey, nextLineStartTime, tempoBpm }) => 
         wordRefs,
         fallbackTokens: isLineFallback ? effectiveTokens : null,
         tempoBpm,
+        isLineActive,
     });
 };
 
-const KaraokeLine = ({ words, text, isActive, position, startTime, endTime, nextLineStartTime, tempoBpm }) => {
+const KaraokeLine = ({ words, text, isActive, keepSyncAlive = false, position, startTime, endTime, nextLineStartTime, tempoBpm }) => {
     const displayTokens = useMemo(() => {
         const normalized = normalizeKaraokeWords(words, text, startTime, endTime);
         const resolved = resolveKaraokeDisplayTokens(normalized, text, startTime, endTime);
         return extendKaraokeFinalWord(resolved, endTime, nextLineStartTime);
     }, [words, text, startTime, endTime, nextLineStartTime]);
 
-    if (!isActive) {
+    if (!isActive && !keepSyncAlive) {
         if (typeof text === "string") {
             if (/<ruby\b/i.test(text)) {
                 const sanitized = typeof Utils !== "undefined" && Utils?.rubyTextToHTML ? Utils.rubyTextToHTML(text) : text;
@@ -1114,6 +1151,7 @@ const KaraokeLine = ({ words, text, isActive, position, startTime, endTime, next
             pos: position,
             nextLineStartTime,
             tempoBpm,
+            isLineActive: Boolean(isActive),
         });
     }
 
@@ -1122,6 +1160,7 @@ const KaraokeLine = ({ words, text, isActive, position, startTime, endTime, next
         lineKey: `${startTime ?? 0}-${displayTokens.length}-${typeof text === "string" ? text.length : 0}`,
         nextLineStartTime,
         tempoBpm,
+        isLineActive: Boolean(isActive),
     });
 };
 

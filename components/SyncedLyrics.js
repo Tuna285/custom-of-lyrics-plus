@@ -1029,7 +1029,7 @@ const renderSpeakerBadge = (label) => {
     );
 };
 
-const renderBackingVocal = ({ bgVocal, isActive, isKara, tempoBpm, nextLineStartTime }) => {
+const renderBackingVocal = ({ bgVocal, isActive, keepSyncAlive, isKara, tempoBpm, nextLineStartTime }) => {
     if (!bgVocal || !bgVocal.text) return null;
     const rawBgText = typeof bgVocal.text === "string" ? bgVocal.text.trim() : "";
     if (!rawBgText && !Array.isArray(bgVocal.words)) return null;
@@ -1055,6 +1055,7 @@ const renderBackingVocal = ({ bgVocal, isActive, isKara, tempoBpm, nextLineStart
                   nextLineStartTime: nextLineStartTime ?? bgVocal.endTime,
                   tempoBpm,
                   isActive,
+                  keepSyncAlive,
               })
             : null
     );
@@ -1071,6 +1072,7 @@ const renderLyricsLineContent = ({
     nextTimedStart,
     tempoBpm,
     isActive,
+    keepSyncAlive = false,
     isKara,
     speakerLabel,
     bgVocal,
@@ -1096,11 +1098,13 @@ const renderLyricsLineContent = ({
                   nextLineStartTime: nextTimedStart,
                   tempoBpm,
                   isActive,
+                  keepSyncAlive,
               })
     ),
     renderBackingVocal({
         bgVocal,
         isActive,
+        keepSyncAlive,
         isKara,
         tempoBpm,
         nextLineStartTime: nextTimedStart,
@@ -1305,6 +1309,7 @@ const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, i
                                 nextTimedStart,
                                 tempoBpm: effectiveTempoBpm,
                                 isActive,
+                                keepSyncAlive: animationIndex >= -4 && animationIndex <= 0,
                                 isKara,
                                 speakerLabel: vMeta.showSpeakerLabel,
                                 bgVocal,
@@ -1472,6 +1477,7 @@ const SyncedExpandedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copy
                         nextTimedStart,
                         tempoBpm: effectiveTempoBpm,
                         isActive,
+                        keepSyncAlive: isReallySynced && animationIndex >= -4 && animationIndex <= 0,
                         isKara,
                         speakerLabel: vMeta.showSpeakerLabel,
                         bgVocal,
