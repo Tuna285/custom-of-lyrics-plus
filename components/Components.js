@@ -718,10 +718,10 @@ const KARAOKE_LINE_RELEASE_MS = 340;
 const KARAOKE_PEAK_LIFT_EM = -0.10;
 const KARAOKE_DEFAULT_BPM = 96;
 const KARAOKE_FULL_PEAK_MIN_MS = 420;
-const KARAOKE_RELEASE_MIN_MS = 380;
-const KARAOKE_RELEASE_MAX_MS = 660;
-const KARAOKE_BOTTOM_RATIO = 0.55;
-const KARAOKE_FALL_SPLIT = 0.52;
+const KARAOKE_RELEASE_MIN_MS = 520;
+const KARAOKE_RELEASE_MAX_MS = 880;
+const KARAOKE_BOTTOM_RATIO = 0.28;
+const KARAOKE_FALL_SPLIT = 0.54;
 
 const clampKaraokeBpm = (tempoBpm) => {
     const bpm = Number(tempoBpm);
@@ -877,7 +877,7 @@ const computeWordState = (
             const tScale = Math.max(0.80, Math.min(1.18, tempoScale));
             const releaseMs = Math.max(
                 KARAOKE_RELEASE_MIN_MS,
-                Math.min(KARAOKE_RELEASE_MAX_MS, Math.round((460 + Math.min(120, gDur * 0.07)) * tScale))
+                Math.min(KARAOKE_RELEASE_MAX_MS, Math.round((600 + Math.min(240, gDur * 0.16)) * tScale))
             );
             if (tAfter < releaseMs) {
                 const s = tAfter / releaseMs;
