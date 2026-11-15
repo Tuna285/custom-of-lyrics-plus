@@ -682,9 +682,11 @@ const resolveKaraokeDisplayTokens = (tokens, textProp, lineStartTime = 0, lineEn
 const KARAOKE_LINE_RELEASE_MS = 340;
 const KARAOKE_PEAK_LIFT_EM = -0.10;
 const KARAOKE_DEFAULT_BPM = 96;
-const KARAOKE_FULL_PEAK_MIN_MS = 520;
-const KARAOKE_RISE_SHARE = 0.40;
-const KARAOKE_FALL_SHARE = 0.40;
+const KARAOKE_FULL_PEAK_MIN_MS = 380;
+const KARAOKE_RELEASE_MIN_MS = 340;
+const KARAOKE_RELEASE_MAX_MS = 520;
+const KARAOKE_BOTTOM_RATIO = 0.65;
+const KARAOKE_FALL_SPLIT = 0.52;
 
 const clampKaraokeBpm = (tempoBpm) => {
     const bpm = Number(tempoBpm);
@@ -820,23 +822,36 @@ const computeWordState = (
     const isSung = pos >= wordEnd;
 
     let rawLift = 0;
-    if (gElapsed >= 0 && gDur > 40 && gElapsed < gDur) {
+    if (gElapsed >= 0 && gDur > 30) {
         const tempoScale = getKaraokeTempoScale(tempoBpm);
-        const fullPeakMinMs = Math.round(KARAOKE_FULL_PEAK_MIN_MS * Math.max(0.80, Math.min(1.25, tempoScale)));
-        // Short words lacking time to reach full apex peak proportionally lower, keeping every phrase 100% synced in its own active window
-        const durLiftScale = Math.min(1, Math.pow(gDur / fullPeakMinMs, 0.85));
+        const fullPeakMinMs = Math.round(KARAOKE_FULL_PEAK_MIN_MS * Math.max(0.82, Math.min(1.22, tempoScale)));
+        const durRatio = Math.min(1, gDur / fullPeakMinMs);
+        const durLiftScale = 0.68 + 0.32 * Math.pow(durRatio, 0.80);
         const peakLift = KARAOKE_PEAK_LIFT_EM * durLiftScale;
-        const u = gElapsed / gDur;
 
-        if (u < KARAOKE_RISE_SHARE) {
-            const r = u / KARAOKE_RISE_SHARE;
-            rawLift = peakLift * 0.5 * (1 - Math.cos(Math.PI * Math.pow(r, 0.88)));
-        } else if (u < KARAOKE_RISE_SHARE + KARAOKE_FALL_SHARE) {
-            const p = (u - KARAOKE_RISE_SHARE) / KARAOKE_FALL_SHARE;
-            rawLift = peakLift * Math.cos(Math.PI * 0.5 * Math.pow(p, 1.55));
+        if (gElapsed < gDur) {
+            const u = gElapsed / gDur;
+            // Climb smoothly across the word's entire active duration up to peak (zero motionless plateau)
+            rawLift = peakLift * (1 - Math.pow(1 - u, 2.05));
         } else {
-            const q = (u - (KARAOKE_RISE_SHARE + KARAOKE_FALL_SHARE)) / (1 - KARAOKE_RISE_SHARE - KARAOKE_FALL_SHARE);
-            rawLift = -peakLift * 0.34 * Math.sin(2 * Math.PI * q) * Math.pow(1 - q, 0.72);
+            const tAfter = gElapsed - gDur;
+            const tScale = Math.max(0.84, Math.min(1.18, tempoScale));
+            const releaseMs = Math.max(
+                KARAOKE_RELEASE_MIN_MS,
+                Math.min(KARAOKE_RELEASE_MAX_MS, Math.round((340 + Math.min(120, gDur * 0.08)) * tScale))
+            );
+            if (tAfter < releaseMs) {
+                const s = tAfter / releaseMs;
+                if (s <= KARAOKE_FALL_SPLIT) {
+                    const a = s / KARAOKE_FALL_SPLIT;
+                    const drop = 0.5 * (1 - Math.cos(Math.PI * Math.pow(a, 1.32)));
+                    rawLift = peakLift * (1 - (1 + KARAOKE_BOTTOM_RATIO) * drop);
+                } else {
+                    const b = (s - KARAOKE_FALL_SPLIT) / (1 - KARAOKE_FALL_SPLIT);
+                    const rebound = Math.sin(Math.PI * 0.5 * Math.pow(b, 0.82));
+                    rawLift = peakLift * (-KARAOKE_BOTTOM_RATIO * (1 - rebound));
+                }
+            }
         }
     }
 
