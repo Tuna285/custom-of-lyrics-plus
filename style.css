@@ -429,6 +429,8 @@
 .lyrics-lyricsContainer-SyncedContent {
   display: flex;
   flex-direction: column;
+  transform: translate3d(0, 0, 0);
+  will-change: transform;
 }
 
 .lyrics-lyricsContainer-LyricsSpacerLine {

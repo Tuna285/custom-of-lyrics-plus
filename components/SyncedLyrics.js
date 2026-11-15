@@ -497,8 +497,8 @@ const computeCenteredScrollTop = (containerHeight, elementTop, elementHeight, po
 
 const AUTO_SNAP_DELAY_MS = 2500;
 const SPRING_OMEGA = 8.2;
-const SPRING_SETTLE_EPSILON = 0.08;
-const SPRING_VELOCITY_EPSILON = 1.5;
+const SPRING_SETTLE_EPSILON = 0.03;
+const SPRING_VELOCITY_EPSILON = 0.5;
 const SPRING_MAX_DURATION_SEC = 1.2;
 
 const getBlurTier = (distance) => Math.min(3, Math.abs(distance || 0));
