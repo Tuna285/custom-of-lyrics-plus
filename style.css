@@ -782,8 +782,38 @@ rt {
   transition: color 0.35s ease, opacity 0.35s ease;
 }
 
+.lyrics-lyricsContainer-SyncedContent .lyrics-lyricsContainer-LyricsLine p.lyrics-lyricsContainer-LyricsLine-bg.lyrics-bg-above,
+.lyrics-lyricsContainer-LyricsLine-bg.lyrics-bg-above {
+  margin-top: 0;
+  margin-bottom: 0.18em;
+}
+
+.lyrics-lyricsContainer-SyncedContent .lyrics-lyricsContainer-LyricsLine p.lyrics-lyricsContainer-LyricsLine-bg-sub,
+.lyrics-lyricsContainer-LyricsLine-bg-sub {
+  font-size: 0.58em;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.3;
+  margin-top: 0.08em;
+  margin-bottom: 0;
+  color: inherit;
+  opacity: 0.72;
+  text-shadow: none;
+  transition: color 0.35s ease, opacity 0.35s ease;
+}
+
+.lyrics-lyricsContainer-SyncedContent .lyrics-lyricsContainer-LyricsLine p.lyrics-lyricsContainer-LyricsLine-bg.lyrics-bg-above + p.lyrics-lyricsContainer-LyricsLine-bg-sub {
+  margin-top: -0.1em;
+  margin-bottom: 0.22em;
+}
+
 .lyrics-lyricsContainer-LyricsLine-active .lyrics-lyricsContainer-LyricsLine-bg {
   opacity: 0.94;
+}
+
+.lyrics-lyricsContainer-LyricsLine-active .lyrics-lyricsContainer-LyricsLine-bg-sub {
+  color: var(--lyrics-color-active);
+  opacity: 0.88;
 }
 
 .lyrics-lyricsContainer-LyricsLine-bg.lyrics-bg-auto-parens::before {
@@ -796,8 +826,14 @@ rt {
   opacity: 0.72;
 }
 
-.lyrics-lyricsContainer-LyricsContainer.video-bg-active .lyrics-lyricsContainer-LyricsLine-bg {
+.lyrics-lyricsContainer-LyricsContainer.video-bg-active .lyrics-lyricsContainer-LyricsLine-bg,
+.lyrics-lyricsContainer-LyricsContainer.video-bg-active .lyrics-lyricsContainer-LyricsLine-bg-sub {
   text-shadow: 0 1px 6px rgba(0, 0, 0, 0.75);
+}
+
+.lyrics-lyricsContainer-LyricsLine-active .lyrics-lyricsContainer-LyricsLine-bg-sub.lyrics-line-karaoke,
+.video-bg-active .lyrics-lyricsContainer-LyricsLine-active .lyrics-lyricsContainer-LyricsLine-bg-sub.lyrics-line-karaoke {
+  text-shadow: none;
 }
 
 .lyrics-lyricsContainer-SyncedLyrics .lyrics-lyricsContainer-LyricsLine.lyrics-line-backing,
