@@ -683,9 +683,9 @@ const KARAOKE_LINE_RELEASE_MS = 340;
 const KARAOKE_PEAK_LIFT_EM = -0.10;
 const KARAOKE_DEFAULT_BPM = 96;
 const KARAOKE_FULL_PEAK_MIN_MS = 380;
-const KARAOKE_RELEASE_MIN_MS = 340;
-const KARAOKE_RELEASE_MAX_MS = 520;
-const KARAOKE_BOTTOM_RATIO = 0.65;
+const KARAOKE_RELEASE_MIN_MS = 480;
+const KARAOKE_RELEASE_MAX_MS = 660;
+const KARAOKE_BOTTOM_RATIO = 0.55;
 const KARAOKE_FALL_SPLIT = 0.52;
 
 const clampKaraokeBpm = (tempoBpm) => {
@@ -838,17 +838,17 @@ const computeWordState = (
             const tScale = Math.max(0.84, Math.min(1.18, tempoScale));
             const releaseMs = Math.max(
                 KARAOKE_RELEASE_MIN_MS,
-                Math.min(KARAOKE_RELEASE_MAX_MS, Math.round((340 + Math.min(120, gDur * 0.08)) * tScale))
+                Math.min(KARAOKE_RELEASE_MAX_MS, Math.round((460 + Math.min(120, gDur * 0.07)) * tScale))
             );
             if (tAfter < releaseMs) {
                 const s = tAfter / releaseMs;
                 if (s <= KARAOKE_FALL_SPLIT) {
                     const a = s / KARAOKE_FALL_SPLIT;
-                    const drop = 0.5 * (1 - Math.cos(Math.PI * Math.pow(a, 1.32)));
+                    const drop = 0.5 * (1 - Math.cos(Math.PI * Math.pow(a, 1.15)));
                     rawLift = peakLift * (1 - (1 + KARAOKE_BOTTOM_RATIO) * drop);
                 } else {
                     const b = (s - KARAOKE_FALL_SPLIT) / (1 - KARAOKE_FALL_SPLIT);
-                    const rebound = Math.sin(Math.PI * 0.5 * Math.pow(b, 0.82));
+                    const rebound = 0.5 * (1 - Math.cos(Math.PI * Math.pow(b, 0.92)));
                     rawLift = peakLift * (-KARAOKE_BOTTOM_RATIO * (1 - rebound));
                 }
             }
