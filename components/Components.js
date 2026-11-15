@@ -682,8 +682,8 @@ const resolveKaraokeDisplayTokens = (tokens, textProp, lineStartTime = 0, lineEn
 const KARAOKE_LINE_RELEASE_MS = 340;
 const KARAOKE_PEAK_LIFT_EM = -0.10;
 const KARAOKE_DEFAULT_BPM = 96;
-const KARAOKE_FULL_PEAK_MIN_MS = 380;
-const KARAOKE_RELEASE_MIN_MS = 480;
+const KARAOKE_FULL_PEAK_MIN_MS = 420;
+const KARAOKE_RELEASE_MIN_MS = 380;
 const KARAOKE_RELEASE_MAX_MS = 660;
 const KARAOKE_BOTTOM_RATIO = 0.55;
 const KARAOKE_FALL_SPLIT = 0.52;
@@ -823,11 +823,15 @@ const computeWordState = (
 
     let rawLift = 0;
     if (gElapsed >= 0 && gDur > 30) {
-        const tempoScale = getKaraokeTempoScale(tempoBpm);
-        const fullPeakMinMs = Math.round(KARAOKE_FULL_PEAK_MIN_MS * Math.max(0.82, Math.min(1.22, tempoScale)));
-        const durRatio = Math.min(1, gDur / fullPeakMinMs);
-        const durLiftScale = 0.68 + 0.32 * Math.pow(durRatio, 0.80);
-        const peakLift = KARAOKE_PEAK_LIFT_EM * durLiftScale;
+        const clampedBpm = clampKaraokeBpm(tempoBpm);
+        const tempoScale = getKaraokeTempoScale(clampedBpm);
+        // Attenuate vertical amplitude gently on upbeat/rapid tracks & fast lines (~55-70%)
+        // so fast consecutive syllables remain calm and legible while slow lines keep full 100% lift.
+        const bpmExcess = Math.max(0, Math.min(1, (clampedBpm - 104) / 48));
+        const paceLiftScale = 1 - 0.34 * bpmExcess;
+        const durRatio = Math.min(1, gDur / KARAOKE_FULL_PEAK_MIN_MS);
+        const durLiftScale = 0.62 + 0.38 * Math.pow(durRatio, 0.85);
+        const peakLift = KARAOKE_PEAK_LIFT_EM * paceLiftScale * durLiftScale;
 
         if (gElapsed < gDur) {
             const u = gElapsed / gDur;
@@ -835,7 +839,7 @@ const computeWordState = (
             rawLift = peakLift * (1 - Math.pow(1 - u, 2.05));
         } else {
             const tAfter = gElapsed - gDur;
-            const tScale = Math.max(0.84, Math.min(1.18, tempoScale));
+            const tScale = Math.max(0.80, Math.min(1.18, tempoScale));
             const releaseMs = Math.max(
                 KARAOKE_RELEASE_MIN_MS,
                 Math.min(KARAOKE_RELEASE_MAX_MS, Math.round((460 + Math.min(120, gDur * 0.07)) * tScale))
@@ -1127,12 +1131,32 @@ const KaraokeActiveLine = ({ tokens, lineKey, nextLineStartTime, tempoBpm, isLin
     });
 };
 
+const getLineEffectiveBpm = (tokens, songBpm) => {
+    const baseBpm = clampKaraokeBpm(songBpm);
+    if (!Array.isArray(tokens) || tokens.length < 2) return baseBpm;
+    const durs = [];
+    for (let i = 0; i < tokens.length; i++) {
+        const t = tokens[i];
+        if (!t || !/\S/.test(t.word || "")) continue;
+        const dur = (t.wordEnd ?? 0) - (t.wordStart ?? 0);
+        if (dur >= 70 && dur <= 1200) durs.push(dur);
+    }
+    if (durs.length < 2) return baseBpm;
+    durs.sort((a, b) => a - b);
+    const medianDur = durs[Math.floor(durs.length / 2)];
+    const lineBpm = Math.max(60, Math.min(155, 40000 / medianDur));
+    return Math.round(0.65 * lineBpm + 0.35 * baseBpm);
+};
+
 const KaraokeLine = ({ words, text, isActive, keepSyncAlive = false, position, startTime, endTime, nextLineStartTime, tempoBpm }) => {
-    const displayTokens = useMemo(() => {
+    const { displayTokens, lineTempoBpm } = useMemo(() => {
         const normalized = normalizeKaraokeWords(words, text, startTime, endTime);
         const resolved = resolveKaraokeDisplayTokens(normalized, text, startTime, endTime);
-        return extendKaraokeFinalWord(resolved, endTime, nextLineStartTime);
-    }, [words, text, startTime, endTime, nextLineStartTime]);
+        return {
+            displayTokens: extendKaraokeFinalWord(resolved, endTime, nextLineStartTime),
+            lineTempoBpm: getLineEffectiveBpm(resolved, tempoBpm),
+        };
+    }, [words, text, startTime, endTime, nextLineStartTime, tempoBpm]);
 
     if (!isActive && !keepSyncAlive) {
         if (typeof text === "string") {
@@ -1150,7 +1174,7 @@ const KaraokeLine = ({ words, text, isActive, keepSyncAlive = false, position, s
             tokens: displayTokens,
             pos: position,
             nextLineStartTime,
-            tempoBpm,
+            tempoBpm: lineTempoBpm,
             isLineActive: Boolean(isActive),
         });
     }
@@ -1159,7 +1183,7 @@ const KaraokeLine = ({ words, text, isActive, keepSyncAlive = false, position, s
         tokens: displayTokens,
         lineKey: `${startTime ?? 0}-${displayTokens.length}-${typeof text === "string" ? text.length : 0}`,
         nextLineStartTime,
-        tempoBpm,
+        tempoBpm: lineTempoBpm,
         isLineActive: Boolean(isActive),
     });
 };
