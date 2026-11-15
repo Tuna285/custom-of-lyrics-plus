@@ -496,7 +496,7 @@ const computeCenteredScrollTop = (containerHeight, elementTop, elementHeight, po
 };
 
 const AUTO_SNAP_DELAY_MS = 2500;
-const SPRING_OMEGA = 9.2;
+const SPRING_OMEGA = 8.2;
 const SPRING_SETTLE_EPSILON = 0.08;
 const SPRING_VELOCITY_EPSILON = 1.5;
 const SPRING_MAX_DURATION_SEC = 1.2;
@@ -594,7 +594,7 @@ const useAutoSnapScroller = ({
         if (targetIdx < 0) return;
 
         const movingDown = deltaPx >= 0;
-        const nudgePx = movingDown ? 4.5 : -4.5;
+        const nudgePx = movingDown ? 2.8 : -2.8;
         const startIdx = Math.max(0, targetIdx - 2);
         const endIdx = Math.min(lines.length - 1, targetIdx + 5);
         const created = [];
@@ -607,15 +607,16 @@ const useAutoSnapScroller = ({
             }
             const waveIndex = movingDown ? Math.max(0, i - Math.max(0, targetIdx - 1)) : Math.max(0, (targetIdx + 1) - i);
             try {
+                // Start cleanly from 0px at frame 0 so staggered delays never step-jump mid-scroll
                 const anim = el.animate(
                     [
-                        { transform: `translate3d(0, ${nudgePx}px, 0)` },
-                        { transform: "translate3d(0, 0px, 0)" },
+                        { offset: 0, transform: "translate3d(0, 0px, 0)", easing: "cubic-bezier(0.33, 1, 0.68, 1)" },
+                        { offset: 0.28, transform: `translate3d(0, ${nudgePx}px, 0)`, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+                        { offset: 1, transform: "translate3d(0, 0px, 0)" },
                     ],
                     {
-                        duration: 360,
-                        delay: Math.min(160, waveIndex * 26),
-                        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+                        duration: 380,
+                        delay: Math.min(130, waveIndex * 22),
                         composite: "add",
                         fill: "none",
                     }
@@ -633,7 +634,7 @@ const useAutoSnapScroller = ({
         cascadeAnimsRef.current = created;
     }, [cancelCascadeWave]);
 
-    const cancelSpringScroll = useCallback(({ commit = true } = {}) => {
+    const cancelSpringScroll = useCallback(({ commit = true, resetTransform = true } = {}) => {
         cancelCascadeWave();
         const activeSpring = springStateRef.current;
         const container = containerRef?.current;
@@ -649,7 +650,9 @@ const useAutoSnapScroller = ({
             }
             springStateRef.current = null;
         }
-        setContentTransformY(contentRef?.current, 0);
+        if (resetTransform) {
+            setContentTransformY(contentRef?.current, 0);
+        }
     }, [containerRef, contentRef, cancelCascadeWave]);
 
     const setUserScrollingClass = useCallback((active) => {
@@ -713,7 +716,7 @@ const useAutoSnapScroller = ({
             reducedMotion: false,
             canAnimate,
         })) {
-            cancelSpringScroll({ commit: false });
+            cancelSpringScroll({ commit: false, resetTransform: false });
             container.scrollTop = nextTop;
             const actualTargetTop = Number.isFinite(container.scrollTop) ? container.scrollTop : nextTop;
             const initialOffset = currentTop - actualTargetTop;
@@ -872,6 +875,8 @@ const useAutoSnapScroller = ({
                     if (Math.abs(updatedTop - activeSpring.targetTop) < 1) {
                         return;
                     }
+                    scrollToTarget("smooth");
+                    return;
                 }
                 scrollToTarget("auto");
             }

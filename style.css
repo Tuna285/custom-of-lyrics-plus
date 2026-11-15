@@ -960,7 +960,6 @@ div.lyrics-tabBar-headerItemLink {
   );
   transform: translate3d(0, var(--word-lift, 0em), 0);
   text-shadow: none;
-  will-change: transform;
 }
 
 .lyrics-lyricsContainer-Karaoke-Word.is-estimated,
