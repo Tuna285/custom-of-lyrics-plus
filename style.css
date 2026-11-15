@@ -714,7 +714,9 @@ rt {
   text-shadow: 0 1px 6px rgba(0, 0, 0, 0.75);
 }
 
-.lyrics-lyricsContainer-LyricsLine-active .lyrics-line-karaoke {
+.lyrics-lyricsContainer-LyricsLine-active .lyrics-line-karaoke,
+.lyrics-lyricsContainer-LyricsLine-active .lyrics-lyricsContainer-LyricsLine-sub.lyrics-line-karaoke,
+.video-bg-active .lyrics-lyricsContainer-LyricsLine-active .lyrics-lyricsContainer-LyricsLine-sub.lyrics-line-karaoke {
   text-shadow: none;
 }
 

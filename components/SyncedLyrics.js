@@ -936,11 +936,52 @@ const useAutoSnapScroller = ({
     };
 };
 
-const renderLyricsSubLine = (content) => {
+const renderLyricsSubLine = (
+    content,
+    {
+        key,
+        lineWords,
+        renderKaraoke = false,
+        startTime,
+        endTime,
+        nextLineStartTime,
+        tempoBpm,
+        isActive = false,
+        keepSyncAlive = false,
+    } = {}
+) => {
     if (!content) return null;
+    const trimmed = typeof content === "string" ? content.trim() : "";
+    const shouldSync = Boolean(
+        renderKaraoke &&
+            trimmed &&
+            trimmed !== "Fetching translation..." &&
+            Array.isArray(lineWords) &&
+            lineWords.length > 0
+    );
     const props = {
-        className: "lyrics-lyricsContainer-LyricsLine-sub",
+        key,
+        className: shouldSync
+            ? "lyrics-lyricsContainer-LyricsLine-sub lyrics-line-karaoke lyrics-line-sub-karaoke"
+            : "lyrics-lyricsContainer-LyricsLine-sub",
     };
+    if (shouldSync) {
+        return react.createElement(
+            "p",
+            props,
+            react.createElement(KaraokeLine, {
+                words: lineWords,
+                text: content,
+                startTime,
+                endTime,
+                nextLineStartTime,
+                tempoBpm,
+                isActive,
+                keepSyncAlive,
+                isSubLine: true,
+            })
+        );
+    }
     if (typeof content === "string") {
         props.dangerouslySetInnerHTML = { __html: Utils.rubyTextToHTML(content) };
         return react.createElement("p", props);
@@ -1109,8 +1150,28 @@ const renderLyricsLineContent = ({
         tempoBpm,
         nextLineStartTime: nextTimedStart,
     }),
-    renderLyricsSubLine(subText),
-    renderLyricsSubLine(subText2),
+    renderLyricsSubLine(subText, {
+        key: "sub",
+        lineWords,
+        renderKaraoke,
+        startTime,
+        endTime,
+        nextLineStartTime: nextTimedStart,
+        tempoBpm,
+        isActive,
+        keepSyncAlive,
+    }),
+    renderLyricsSubLine(subText2, {
+        key: "sub2",
+        lineWords,
+        renderKaraoke,
+        startTime,
+        endTime,
+        nextLineStartTime: nextTimedStart,
+        tempoBpm,
+        isActive,
+        keepSyncAlive,
+    }),
 ];
 
 const resolveEffectiveTempoBpm = (tempoBpm, lyrics) => {
