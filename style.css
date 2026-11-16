@@ -837,11 +837,11 @@ rt {
 }
 
 .lyrics-lyricsContainer-LyricsLine rt {
-  font-size: 0.38em;
-  font-weight: 500;
-  letter-spacing: -0.02em;
-  line-height: 1;
-  opacity: 0.92;
+  font-size: 0.46em;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1.1;
+  opacity: 0.94;
   user-select: none;
 }
 
