@@ -1001,26 +1001,46 @@ const renderLyricsSubLine = (
 
 const NON_VOCAL_PAREN_RE = /^[\(\（]\s*(?:x\s*\d+|\d+\s*x|×\s*\d+|\d+\s*×|repeat|chorus|verse\s*\d*|bridge|intro|outro|pre-?chorus|post-?chorus|hook|refrain|solo|instrumental|interlude|ad-?lib|(?:feat|ft)\.?\b[^)\）]*)\s*[\)\）]$/i;
 
-const stripHtmlTags = (s) => String(s || "").replace(/<[^>]*>/g, "");
+const stripHtmlTags = (s) =>
+    String(s || "")
+        .replace(/<r[pt]\b[^>]*>[\s\S]*?<\/r[pt]>/gi, "")
+        .replace(/<[^>]*>/g, "");
 
 const hasVocalChars = (s) => {
     const plain = stripHtmlTags(s).replace(/[\(\（\)\）\s.,!?;:'"…♪♫~–—-]+/g, "");
     return plain.length > 0;
 };
 
+const stepIgnoredHtmlDepth = (tagBuf, rpRtDepth) => {
+    const m = tagBuf.match(/^<\s*(\/?)\s*(rp|rt)\b[^>]*>$/i);
+    if (!m) return rpRtDepth;
+    if (m[1]) return Math.max(0, rpRtDepth - 1);
+    if (/\/>$/.test(tagBuf)) return rpRtDepth;
+    return rpRtDepth + 1;
+};
+
 const findMatchingCloseParen = (str, startIdx) => {
     let depth = 0;
     let inTag = false;
+    let tagBuf = "";
+    let rpRtDepth = 0;
     for (let i = startIdx; i < str.length; i++) {
         const ch = str[i];
         if (inTag) {
-            if (ch === ">") inTag = false;
+            tagBuf += ch;
+            if (ch === ">") {
+                inTag = false;
+                rpRtDepth = stepIgnoredHtmlDepth(tagBuf, rpRtDepth);
+                tagBuf = "";
+            }
             continue;
         }
         if (ch === "<") {
             inTag = true;
+            tagBuf = ch;
             continue;
         }
+        if (rpRtDepth > 0) continue;
         if (ch === "(" || ch === "（") depth++;
         else if (ch === ")" || ch === "）") {
             depth--;
@@ -1034,16 +1054,25 @@ const findMatchingCloseParen = (str, startIdx) => {
 const collectTopLevelParenGroups = (str) => {
     const groups = [];
     let inTag = false;
+    let tagBuf = "";
+    let rpRtDepth = 0;
     for (let i = 0; i < str.length; i++) {
         const ch = str[i];
         if (inTag) {
-            if (ch === ">") inTag = false;
+            tagBuf += ch;
+            if (ch === ">") {
+                inTag = false;
+                rpRtDepth = stepIgnoredHtmlDepth(tagBuf, rpRtDepth);
+                tagBuf = "";
+            }
             continue;
         }
         if (ch === "<") {
             inTag = true;
+            tagBuf = ch;
             continue;
         }
+        if (rpRtDepth > 0) continue;
         if (ch === "(" || ch === "（") {
             const closeIdx = findMatchingCloseParen(str, i);
             if (closeIdx !== -1) {
@@ -1185,6 +1214,7 @@ const splitWordsByBackingParens = (words) => {
     const bgGroups = [];
     let inBg = false;
     let depth = 0;
+    let rpRtDepth = 0;
     let curGroupWords = [];
     let curRawFallback = [];
     let justExitedBg = false;
@@ -1196,11 +1226,17 @@ const splitWordsByBackingParens = (words) => {
         let bgBuf = "";
         let rawBuf = "";
         let inTag = false;
+        let tagBuf = "";
 
         for (let c = 0; c < wStr.length; c++) {
             const ch = wStr[c];
             if (inTag) {
-                if (ch === ">") inTag = false;
+                tagBuf += ch;
+                if (ch === ">") {
+                    inTag = false;
+                    rpRtDepth = stepIgnoredHtmlDepth(tagBuf, rpRtDepth);
+                    tagBuf = "";
+                }
                 if (inBg) {
                     bgBuf += ch;
                     rawBuf += ch;
@@ -1211,6 +1247,16 @@ const splitWordsByBackingParens = (words) => {
             }
             if (ch === "<") {
                 inTag = true;
+                tagBuf = ch;
+                if (inBg) {
+                    bgBuf += ch;
+                    rawBuf += ch;
+                } else {
+                    mainBuf += ch;
+                }
+                continue;
+            }
+            if (rpRtDepth > 0) {
                 if (inBg) {
                     bgBuf += ch;
                     rawBuf += ch;
