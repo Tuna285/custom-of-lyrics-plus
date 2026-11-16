@@ -1157,19 +1157,31 @@ class LyricsContainer extends react.Component {
 
 		let updatedSynced = this.state.synced ? [...this.state.synced] : null;
 		let updatedUnsynced = this.state.unsynced ? [...this.state.unsynced] : null;
+		let updatedKaraoke = this.state.karaoke ? [...this.state.karaoke] : null;
 		let lyricsChanged = origText !== prevOrigText;
 
 		if (lyricsChanged) {
+			const prevSyncLine = updatedSynced?.[rawIndex] || updatedKaraoke?.[rawIndex] || baseList[rawIndex] || null;
+			const nextStartTime = updatedSynced?.[rawIndex + 1]?.startTime ?? updatedKaraoke?.[rawIndex + 1]?.startTime;
+			const realigned = Utils.realignEditedLine(prevSyncLine, origText, prevSyncLine?.startTime, nextStartTime);
 			if (updatedSynced?.[rawIndex]) {
-				updatedSynced[rawIndex] = { ...updatedSynced[rawIndex], text: origText || "♪", originalText: origText || "♪" };
+				updatedSynced[rawIndex] = realigned;
+			}
+			if (updatedKaraoke?.[rawIndex]) {
+				updatedKaraoke[rawIndex] = {
+					...updatedKaraoke[rawIndex],
+					...realigned,
+					text: realigned.words || updatedKaraoke[rawIndex].text,
+					originalText: realigned.originalText,
+				};
 			}
 			if (updatedUnsynced?.[rawIndex]) {
-				updatedUnsynced[rawIndex] = { ...updatedUnsynced[rawIndex], text: origText || "♪", originalText: origText || "♪" };
+				updatedUnsynced[rawIndex] = { ...updatedUnsynced[rawIndex], text: realigned.text, originalText: realigned.originalText };
 			}
 			const nextLyricsData = {
 				synced: updatedSynced,
 				unsynced: updatedUnsynced,
-				karaoke: this.state.karaoke,
+				karaoke: updatedKaraoke,
 				genius: this.state.genius,
 				provider: this.state.provider || "Custom",
 				copyright: this.state.copyright || "",
@@ -1218,7 +1230,7 @@ class LyricsContainer extends react.Component {
 		const nextCurrentLyrics = TranslationUtils.optimizeTranslations(nextBase, activeMode1, activeMode2, false);
 
 		this.setState({
-			...(lyricsChanged ? { synced: updatedSynced, unsynced: updatedUnsynced, isCached: true } : {}),
+			...(lyricsChanged ? { synced: updatedSynced, unsynced: updatedUnsynced, karaoke: updatedKaraoke, isCached: true } : {}),
 			currentLyrics: Array.isArray(nextCurrentLyrics) ? nextCurrentLyrics : nextBase,
 		});
 		Spicetify.showNotification(`✓ ${getText("notifications.editSaved", {}, "Đã lưu chỉnh sửa vĩnh viễn")}`, false, 2000);
@@ -1245,7 +1257,7 @@ class LyricsContainer extends react.Component {
 		if (!EditorModal?.open || !this.currentTrackUri) return;
 
 		const trackUri = this.currentTrackUri;
-		const baseLyrics = this.state.synced || this.state.unsynced || this.state.currentLyrics || [];
+		const baseLyrics = this.state.synced || this.state.karaoke || this.state.unsynced || this.state.currentLyrics || [];
 		const { mode1, mode2, mode1Label, mode2Label, targetLang } = this._getActiveEditorModes(baseLyrics);
 		const dm = this._dmResults?.[trackUri] || {};
 		const unified = (typeof UnifiedDB !== "undefined" && UnifiedDB) || window.LyricsPlus?.UnifiedDB;
@@ -1289,19 +1301,22 @@ class LyricsContainer extends react.Component {
 					payload.mode2Lines.some((s) => s.trim() !== "")
 				);
 
+				const prevExplicitMode = this.state.explicitMode;
 				let nextSynced = this.state.synced;
 				let nextUnsynced = this.state.unsynced;
+				let nextKaraoke = this.state.karaoke || null;
 				let nextProvider = this.state.provider;
 
 				if (origChanged) {
 					nextSynced = payload.synced;
 					nextUnsynced = payload.unsynced;
+					nextKaraoke = payload.karaoke ?? null;
 					nextProvider = this.state.provider && this.state.provider !== "Custom" ? this.state.provider : "Custom";
 					const detectedLang = Utils.detectLanguage(nextSynced || nextUnsynced);
 					const nextLyricsData = {
 						synced: nextSynced,
 						unsynced: nextUnsynced,
-						karaoke: null,
+						karaoke: nextKaraoke,
 						genius: null,
 						provider: nextProvider,
 						copyright: this.state.copyright || "",
@@ -1328,7 +1343,7 @@ class LyricsContainer extends react.Component {
 					}
 					this._dmResults[trackUri][m] = nextBase.map((line, i) => ({
 						...line,
-						originalText: line?.text || "",
+						originalText: line?.originalText || line?.text || "",
 						text: linesArr[i] || line?.text || "",
 						_userEdited: true,
 					}));
@@ -1357,12 +1372,28 @@ class LyricsContainer extends react.Component {
 				const finalM1 = mode1 && mode1 !== "none" ? this._dmResults[trackUri][mode1] : null;
 				const finalM2 = mode2 && mode2 !== "none" && mode2 !== mode1 ? this._dmResults[trackUri][mode2] : null;
 				const combined = TranslationUtils.optimizeTranslations(nextBase, finalM1, finalM2, false);
-				const nextMode = nextSynced ? SYNCED : UNSYNCED;
-				this.state.explicitMode = nextMode;
+				const hasKaraoke = Boolean(nextKaraoke?.length || nextSynced?.some((l) => l?.words?.length));
+				const nextExplicitMode = (!nextSynced && !hasKaraoke)
+					? UNSYNCED
+					: prevExplicitMode === SYNCED
+						? SYNCED
+						: prevExplicitMode === -1
+							? -1
+							: hasKaraoke
+								? KARAOKE
+								: SYNCED;
+				const nextMode = (!nextSynced && !hasKaraoke)
+					? UNSYNCED
+					: nextExplicitMode === SYNCED
+						? SYNCED
+						: hasKaraoke
+							? KARAOKE
+							: SYNCED;
+				this.state.explicitMode = nextExplicitMode;
 				this.lastProcessedUri = null;
 
 				this.setState({
-					...(origChanged ? { synced: nextSynced, unsynced: nextUnsynced, karaoke: null, provider: nextProvider, isCached: true, mode: nextMode } : {}),
+					...(origChanged ? { synced: nextSynced, unsynced: nextUnsynced, karaoke: nextKaraoke, provider: nextProvider, isCached: true, mode: nextMode } : { mode: nextMode }),
 					currentLyrics: Array.isArray(combined) ? combined : nextBase,
 				});
 				Spicetify.showNotification(`✓ ${getText("notifications.editSaved", {}, "Đã lưu chỉnh sửa vĩnh viễn")}`, false, 2000);

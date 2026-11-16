@@ -49,6 +49,7 @@ const LyricsEditorModal = (() => {
                 origText: origText || "",
                 mode1Text: typeof m1 === "string" ? m1 : Utils.extractPlainText(m1),
                 mode2Text: typeof m2 === "string" ? m2 : Utils.extractPlainText(m2),
+                sourceLine: line || null,
             };
         });
     }
@@ -64,57 +65,93 @@ const LyricsEditorModal = (() => {
 
     function lrcTextToRows(lrcText, prevRows = []) {
         const rawLines = String(lrcText || "").replace(/\r\n/g, "\n").split("\n");
-        const parsed = [];
+        const candidates = [];
         for (const rawLine of rawLines) {
             const trimmed = rawLine.trim();
             if (!trimmed) continue;
             // Skip metadata headers like [ti:...], [ar:...]
             if (/^\[[a-zA-Z]+:.+\]$/.test(trimmed)) continue;
             const timeMatch = trimmed.match(/^\[(\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?)\]\s*(.*)$/);
-            const idx = parsed.length;
-            const prev = prevRows[idx];
-            if (timeMatch) {
-                parsed.push({
-                    id: prev?.id || nextRowId(),
-                    timeStr: timeMatch[1],
-                    origText: timeMatch[2] || "",
-                    mode1Text: prev?.mode1Text || "",
-                    mode2Text: prev?.mode2Text || "",
-                });
-            } else {
-                parsed.push({
-                    id: prev?.id || nextRowId(),
-                    timeStr: "",
-                    origText: trimmed,
-                    mode1Text: prev?.mode1Text || "",
-                    mode2Text: prev?.mode2Text || "",
-                });
-            }
+            candidates.push(
+                timeMatch
+                    ? { timeStr: timeMatch[1], origText: timeMatch[2] || "" }
+                    : { timeStr: "", origText: trimmed }
+            );
         }
-        return parsed;
+
+        const usedPrev = new Set();
+        const sameLength = candidates.length === prevRows.length;
+        return candidates.map((cand, idx) => {
+            let matchIdx = -1;
+            const direct = prevRows[idx];
+            if (direct && !usedPrev.has(idx) && (sameLength || direct.origText === cand.origText || (cand.timeStr && direct.timeStr === cand.timeStr))) {
+                matchIdx = idx;
+            } else {
+                matchIdx = prevRows.findIndex((p, pIdx) => !usedPrev.has(pIdx) && p.origText === cand.origText);
+                if (matchIdx === -1 && cand.timeStr) {
+                    matchIdx = prevRows.findIndex((p, pIdx) => !usedPrev.has(pIdx) && p.timeStr === cand.timeStr);
+                }
+            }
+            const prev = matchIdx !== -1 ? (usedPrev.add(matchIdx), prevRows[matchIdx]) : null;
+            return {
+                id: prev?.id || nextRowId(),
+                timeStr: cand.timeStr,
+                origText: cand.origText,
+                mode1Text: prev?.mode1Text || "",
+                mode2Text: prev?.mode2Text || "",
+                sourceLine: prev?.sourceLine || null,
+            };
+        });
     }
 
     function rowsToLyricsPayload(rows, originalProvider) {
         const hasAnyTimestamp = rows.some((r) => parseTimestampMs(r.timeStr) !== null);
         const cleanRows = rows.filter((r) => r.origText.trim() !== "" || parseTimestampMs(r.timeStr) !== null);
 
-        const unsynced = cleanRows.map((r) => ({
-            text: r.origText || "♪",
-            originalText: r.origText || "♪",
-        }));
+        const unsynced = cleanRows.map((r) => {
+            const src = r.sourceLine;
+            return {
+                text: r.origText || "♪",
+                originalText: r.origText || "♪",
+                ...(src?.performer ? { performer: src.performer } : {}),
+                ...(src?.agent ? { agent: src.agent } : {}),
+                ...(src?.agentType ? { agentType: src.agentType } : {}),
+                ...(src?.isBackground ? { isBackground: true } : {}),
+            };
+        });
 
         let synced = null;
+        let karaoke = null;
         if (hasAnyTimestamp) {
-            synced = cleanRows
+            const datedRows = cleanRows
                 .map((r, i) => {
                     const ms = parseTimestampMs(r.timeStr);
                     return {
-                        text: r.origText || "♪",
-                        originalText: r.origText || "♪",
+                        row: r,
                         startTime: ms !== null ? ms : i * 2000,
                     };
                 })
                 .sort((a, b) => a.startTime - b.startTime);
+
+            synced = datedRows.map((item, idx) => {
+                const nextStart = datedRows[idx + 1]?.startTime;
+                return Utils.realignEditedLine(item.row.sourceLine || null, item.row.origText || "♪", item.startTime, nextStart);
+            });
+
+            if (synced.some((l) => Array.isArray(l.words) && l.words.length > 0)) {
+                karaoke = synced.map((l) => ({
+                    startTime: l.startTime,
+                    ...(typeof l.endTime === "number" ? { endTime: l.endTime } : {}),
+                    text: l.words || [{ word: l.text, startTime: l.startTime, endTime: l.endTime ?? l.startTime + 400, time: 400 }],
+                    ...(l.words ? { words: l.words } : {}),
+                    originalText: l.originalText || l.text,
+                    ...(l.performer ? { performer: l.performer } : {}),
+                    ...(l.agent ? { agent: l.agent } : {}),
+                    ...(l.agentType ? { agentType: l.agentType } : {}),
+                    ...(l.isBackground ? { isBackground: true } : {}),
+                    ...(l.bgVocal ? { bgVocal: l.bgVocal } : {}),
+                }));
+            }
         }
 
         const mode1Lines = cleanRows.map((r) => r.mode1Text || "");
@@ -123,6 +160,7 @@ const LyricsEditorModal = (() => {
         return {
             synced,
             unsynced,
+            karaoke,
             provider: originalProvider || "Custom",
             mode1Lines,
             mode2Lines,

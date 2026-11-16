@@ -680,6 +680,153 @@ const Utils = {
 			}
 		}
 	},
+
+	/**
+	 * Preserves and realigns word-by-word karaoke timing & vocal metadata across lyric edits.
+	 * @param {object|null} sourceLine
+	 * @param {string} newOrigText
+	 * @param {number|undefined} newStartTime
+	 * @param {number|undefined} nextLineStartTime
+	 * @returns {object}
+	 */
+	realignEditedLine(sourceLine, newOrigText, newStartTime, nextLineStartTime) {
+		const trimmedNew = String(newOrigText || "").trim() || "♪";
+		const hasNewStart = Number.isFinite(Number(newStartTime));
+		const startMs = hasNewStart
+			? Math.max(0, Math.round(Number(newStartTime)))
+			: (Number.isFinite(Number(sourceLine?.startTime)) ? Number(sourceLine.startTime) : 0);
+
+		if (!sourceLine) {
+			return { text: trimmedNew, originalText: trimmedNew, startTime: startMs };
+		}
+
+		const oldStart = Number.isFinite(Number(sourceLine.startTime)) ? Number(sourceLine.startTime) : startMs;
+		const deltaMs = hasNewStart ? startMs - oldStart : 0;
+		const shiftWordsList = (arr) =>
+			arr.map((w) => {
+				const wStart = Number.isFinite(Number(w.startTime)) ? Math.max(0, Math.round(Number(w.startTime) + deltaMs)) : startMs;
+				const wEnd = Number.isFinite(Number(w.endTime))
+					? Math.max(wStart, Math.round(Number(w.endTime) + deltaMs))
+					: wStart + Math.max(0, Math.round(Number(w.time) || 0));
+				return {
+					...w,
+					startTime: wStart,
+					endTime: wEnd,
+					time: Math.max(0, wEnd - wStart),
+				};
+			});
+
+		const baseEndMs = Number.isFinite(Number(sourceLine.endTime))
+			? Math.max(startMs, Math.round(Number(sourceLine.endTime) + deltaMs))
+			: undefined;
+
+		let nextBgVocal = sourceLine.bgVocal;
+		if (nextBgVocal && typeof nextBgVocal === "object") {
+			const bgStart = Number.isFinite(Number(nextBgVocal.startTime))
+				? Math.max(0, Math.round(Number(nextBgVocal.startTime) + deltaMs))
+				: startMs;
+			const bgEnd = Number.isFinite(Number(nextBgVocal.endTime))
+				? Math.max(bgStart, Math.round(Number(nextBgVocal.endTime) + deltaMs))
+				: (baseEndMs ?? bgStart);
+			nextBgVocal = {
+				...nextBgVocal,
+				startTime: bgStart,
+				endTime: bgEnd,
+				...(Array.isArray(nextBgVocal.words) && nextBgVocal.words.length > 0
+					? { words: shiftWordsList(nextBgVocal.words) }
+					: {}),
+			};
+		}
+
+		const vocalMeta = {
+			...(baseEndMs !== undefined ? { endTime: baseEndMs } : {}),
+			...(sourceLine.performer ? { performer: sourceLine.performer } : {}),
+			...(sourceLine.agent ? { agent: sourceLine.agent } : {}),
+			...(sourceLine.agentType ? { agentType: sourceLine.agentType } : {}),
+			...(sourceLine.isBackground ? { isBackground: true } : {}),
+			...(nextBgVocal ? { bgVocal: nextBgVocal } : {}),
+		};
+
+		const rawOldOrig = sourceLine.originalText !== undefined && sourceLine.originalText !== null ? sourceLine.originalText : sourceLine.text;
+		const oldOrigPlain = this.extractPlainText(rawOldOrig);
+		const oldWords = Array.isArray(sourceLine.words) && sourceLine.words.length > 0
+			? sourceLine.words
+			: (Array.isArray(sourceLine.text) && sourceLine.text.length > 0 ? sourceLine.text : null);
+
+		if (!oldWords) {
+			const preservedText = trimmedNew === oldOrigPlain && typeof rawOldOrig === "string" && rawOldOrig ? rawOldOrig : trimmedNew;
+			return {
+				text: preservedText,
+				originalText: preservedText,
+				startTime: startMs,
+				...vocalMeta,
+			};
+		}
+
+		const shiftedWords = deltaMs === 0 ? oldWords.map((w) => ({ ...w })) : shiftWordsList(oldWords);
+
+		if (trimmedNew === oldOrigPlain) {
+			const preservedText = typeof rawOldOrig === "string" && rawOldOrig ? rawOldOrig : trimmedNew;
+			return {
+				text: preservedText,
+				originalText: preservedText,
+				startTime: startMs,
+				words: shiftedWords,
+				...vocalMeta,
+			};
+		}
+
+		const hasWhitespace = /\s/.test(trimmedNew);
+		const newTokens = hasWhitespace
+			? (trimmedNew.match(/\S+\s*/g) || [trimmedNew])
+			: Array.from(trimmedNew);
+
+		let nextWords;
+		if (newTokens.length === shiftedWords.length) {
+			nextWords = shiftedWords.map((w, idx) => ({
+				...w,
+				word: newTokens[idx],
+			}));
+		} else {
+			const firstWordStart = Number.isFinite(Number(shiftedWords[0]?.startTime)) ? Number(shiftedWords[0].startTime) : startMs;
+			const lastOld = shiftedWords[shiftedWords.length - 1];
+			const lastWordEnd = Number.isFinite(Number(lastOld?.endTime))
+				? Number(lastOld.endTime)
+				: (Number(lastOld?.startTime ?? firstWordStart) + Math.max(0, Number(lastOld?.time) || 350));
+			const fallbackNext = Number.isFinite(Number(nextLineStartTime)) && Number(nextLineStartTime) > firstWordStart
+				? Number(nextLineStartTime)
+				: firstWordStart + Math.max(600, newTokens.length * 280);
+			const winStart = Math.max(0, firstWordStart);
+			const winEnd = Math.max(winStart + 200, baseEndMs ?? Math.max(lastWordEnd, fallbackNext));
+			const totalSpan = winEnd - winStart;
+			const weights = newTokens.map((t) => Math.max(1, t.replace(/\s+/g, "").length));
+			const totalWeight = weights.reduce((s, v) => s + v, 0) || 1;
+			let acc = 0;
+			let cursor = winStart;
+			nextWords = newTokens.map((tok, idx) => {
+				acc += weights[idx];
+				const isLast = idx === newTokens.length - 1;
+				const end = isLast ? winEnd : Math.round(winStart + (totalSpan * acc) / totalWeight);
+				const wStart = cursor;
+				const wEnd = Math.max(wStart, Math.min(winEnd, end));
+				cursor = wEnd;
+				return {
+					word: tok,
+					startTime: wStart,
+					endTime: wEnd,
+					time: Math.max(0, wEnd - wStart),
+				};
+			});
+		}
+
+		return {
+			text: trimmedNew,
+			originalText: trimmedNew,
+			startTime: startMs,
+			words: nextWords,
+			...vocalMeta,
+		};
+	},
 };
 
 const DBManager = {

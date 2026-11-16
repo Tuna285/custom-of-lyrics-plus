@@ -1031,179 +1031,276 @@ const findMatchingCloseParen = (str, startIdx) => {
     return -1;
 };
 
-const findMatchingOpenParen = (str, endIdx) => {
-    let depth = 0;
+const collectTopLevelParenGroups = (str) => {
+    const groups = [];
     let inTag = false;
-    for (let i = endIdx; i >= 0; i--) {
+    for (let i = 0; i < str.length; i++) {
         const ch = str[i];
         if (inTag) {
-            if (ch === "<") inTag = false;
+            if (ch === ">") inTag = false;
             continue;
         }
-        if (ch === ">") {
+        if (ch === "<") {
             inTag = true;
             continue;
         }
-        if (ch === ")" || ch === "）") depth++;
-        else if (ch === "(" || ch === "（") {
-            depth--;
-            if (depth === 0) return i;
-            if (depth < 0) return -1;
+        if (ch === "(" || ch === "（") {
+            const closeIdx = findMatchingCloseParen(str, i);
+            if (closeIdx !== -1) {
+                groups.push({ start: i, end: closeIdx, raw: str.slice(i, closeIdx + 1) });
+                i = closeIdx;
+            }
         }
     }
-    return -1;
+    return groups;
 };
 
 const isStandaloneBackingText = (rawText) => {
     if (typeof rawText !== "string") return false;
     const str = rawText.trim();
     if (!str || (str[0] !== "(" && str[0] !== "（")) return false;
-    const endCh = str[str.length - 1];
-    if (endCh !== ")" && endCh !== "）") return false;
-
-    let idx = 0;
-    let groupCount = 0;
-    while (idx < str.length) {
-        while (idx < str.length && /\s/.test(str[idx])) idx++;
-        if (idx >= str.length) break;
-        if (str[idx] !== "(" && str[idx] !== "（") return false;
-        const closeIdx = findMatchingCloseParen(str, idx);
-        if (closeIdx === -1) return false;
-        const group = str.slice(idx, closeIdx + 1);
-        if (NON_VOCAL_PAREN_RE.test(group) || !hasVocalChars(group)) return false;
-        groupCount++;
-        idx = closeIdx + 1;
+    const groups = collectTopLevelParenGroups(str);
+    if (groups.length === 0) return false;
+    let cursor = 0;
+    for (const g of groups) {
+        if (str.slice(cursor, g.start).trim() !== "") return false;
+        if (NON_VOCAL_PAREN_RE.test(g.raw) || !hasVocalChars(g.raw)) return false;
+        cursor = g.end + 1;
     }
-    return groupCount > 0;
+    return str.slice(cursor).trim() === "";
 };
 
-const extractEdgeBackingText = (rawText) => {
+const stripOuterBackingParens = (rawText) => {
+    if (typeof rawText !== "string") return rawText;
+    const trimmed = rawText.trim();
+    if (!trimmed) return "";
+    if (isStandaloneBackingText(trimmed)) {
+        return collectTopLevelParenGroups(trimmed)
+            .map((g) => g.raw.slice(1, -1).trim())
+            .filter(Boolean)
+            .join(" · ");
+    }
+    const groups = collectTopLevelParenGroups(trimmed);
+    if (groups.length === 1 && groups[0].start === 0 && groups[0].end === trimmed.length - 1) {
+        return trimmed.slice(1, -1).trim();
+    }
+    return trimmed;
+};
+
+const stripBackingWordsParens = (words) => {
+    if (!Array.isArray(words) || words.length === 0) return words;
+    const joined = words.map((w) => String(w?.word ?? "")).join("").trim();
+    if (!joined.startsWith("(") && !joined.startsWith("（")) return words;
+    if (isStandaloneBackingText(joined)) {
+        const groups = collectTopLevelParenGroups(joined);
+        if (groups.length > 1) {
+            const out = words
+                .map((w) => ({ ...w, word: String(w?.word ?? "").replace(/[\(\（\)\）]/g, "") }))
+                .filter((w) => w.word.length > 0);
+            return out.length > 0 ? out : words;
+        }
+    }
+    const out = words.map((w) => ({ ...w }));
+    out[0].word = String(out[0].word || "").replace(/^(\s*)[\(\（]+/, "$1");
+    out[out.length - 1].word = String(out[out.length - 1].word || "").replace(/[\)\）]+(\s*)$/, "$1");
+    const filtered = out.filter((w) => String(w.word || "").length > 0);
+    return filtered.length > 0 ? filtered : words;
+};
+
+const joinOutsideSegment = (left, right) => {
+    const l = left.replace(/\s+$/, "");
+    const r = right.replace(/^\s+/, "");
+    if (!l) return r.replace(/^[,，、;；]+\s*/, "");
+    if (!r) return l;
+    if (/^[,，、;；.!?:：]/.test(r)) return `${l}${r}`;
+    return `${l} ${r}`;
+};
+
+const extractInlineBackingText = (rawText) => {
     if (typeof rawText !== "string") return null;
     const trimmed = rawText.trim();
     if (!trimmed || isStandaloneBackingText(trimmed)) return null;
 
-    if (trimmed[0] === "(" || trimmed[0] === "（") {
-        const closeIdx = findMatchingCloseParen(trimmed, 0);
-        if (closeIdx > 0 && closeIdx < trimmed.length - 1) {
-            const bgText = trimmed.slice(0, closeIdx + 1).trim();
-            const mainText = trimmed.slice(closeIdx + 1).trim().replace(/^[,，、;；]+\s*/, "");
-            if (!NON_VOCAL_PAREN_RE.test(bgText) && hasVocalChars(bgText) && hasVocalChars(mainText) && !isStandaloneBackingText(mainText)) {
-                return { bgText, mainText, position: "above" };
-            }
+    const vocalGroups = collectTopLevelParenGroups(trimmed).filter(
+        (g) => !NON_VOCAL_PAREN_RE.test(g.raw) && hasVocalChars(g.raw)
+    );
+    if (vocalGroups.length === 0) return null;
+
+    let mainText = "";
+    let cursor = 0;
+    for (const g of vocalGroups) {
+        const before = trimmed.slice(cursor, g.start);
+        if (mainText || before.trim()) {
+            mainText = joinOutsideSegment(mainText, before);
         }
+        cursor = g.end + 1;
+    }
+    const tail = trimmed.slice(cursor);
+    mainText = joinOutsideSegment(mainText, tail).replace(/\s{2,}/g, " ").trim();
+    if (vocalGroups[vocalGroups.length - 1].end === trimmed.length - 1) {
+        mainText = mainText.replace(/[,，、;；]+\s*$/, "").trim();
     }
 
-    const lastCh = trimmed[trimmed.length - 1];
-    if (lastCh === ")" || lastCh === "）") {
-        const openIdx = findMatchingOpenParen(trimmed, trimmed.length - 1);
-        if (openIdx > 0) {
-            const mainText = trimmed.slice(0, openIdx).trim().replace(/[,，、;；]+\s*$/, "");
-            const bgText = trimmed.slice(openIdx).trim();
-            if (!NON_VOCAL_PAREN_RE.test(bgText) && hasVocalChars(bgText) && hasVocalChars(mainText) && !isStandaloneBackingText(mainText)) {
-                return { bgText, mainText, position: "below" };
-            }
-        }
-    }
+    if (!hasVocalChars(mainText) || isStandaloneBackingText(mainText)) return null;
 
-    return null;
+    const bgText = vocalGroups
+        .map((g) => g.raw.slice(1, -1).trim())
+        .filter(Boolean)
+        .join(" · ");
+    if (!bgText) return null;
+
+    const position = vocalGroups.length === 1 && vocalGroups[0].start === 0 ? "above" : "below";
+    return { bgText, mainText, position };
 };
 
-const splitWordsByEdgeParen = (words, position) => {
+const appendMainTokenCleanly = (mainWords, token) => {
+    if (!token || !token.word) return;
+    if (mainWords.length > 0 && /^[,，、;；.!?:：]+\s*$/.test(token.word)) {
+        const prev = mainWords[mainWords.length - 1];
+        const trailingWs = (prev.word || "").match(/\s+$/)?.[0] || "";
+        const nextSuffix = trailingWs || (/\s$/.test(token.word) ? " " : "");
+        prev.word = String(prev.word || "").replace(/\s+$/, "") + token.word.trim() + nextSuffix;
+        return;
+    }
+    if (mainWords.length > 0 && /\s$/.test(mainWords[mainWords.length - 1].word || "") && /^\s+/.test(token.word)) {
+        const trimmedStart = token.word.replace(/^\s+/, "");
+        if (!trimmedStart) return;
+        mainWords.push({ ...token, word: trimmedStart });
+        return;
+    }
+    mainWords.push(token);
+};
+
+const trimGroupEdgeSpaces = (groupTokens) => {
+    const out = groupTokens.map((t) => ({ ...t }));
+    if (out.length > 0) out[0].word = String(out[0].word || "").replace(/^\s+/, "");
+    if (out.length > 0) out[out.length - 1].word = String(out[out.length - 1].word || "").replace(/\s+$/, "");
+    return out.filter((t) => String(t.word || "").length > 0);
+};
+
+const splitWordsByBackingParens = (words) => {
     if (!Array.isArray(words) || words.length < 2) return null;
 
-    if (position === "above") {
-        const firstText = String(words[0]?.word ?? "");
-        const firstLead = firstText.search(/\S/);
-        if (firstLead === -1 || (firstText[firstLead] !== "(" && firstText[firstLead] !== "（")) {
-            return null;
-        }
-        let depth = 0;
+    const mainWords = [];
+    const bgGroups = [];
+    let inBg = false;
+    let depth = 0;
+    let curGroupWords = [];
+    let curRawFallback = [];
+    let justExitedBg = false;
+
+    for (let i = 0; i < words.length; i++) {
+        const w = words[i] || {};
+        const wStr = String(w.word ?? "");
+        let mainBuf = "";
+        let bgBuf = "";
+        let rawBuf = "";
         let inTag = false;
-        for (let i = 0; i < words.length; i++) {
-            const wStr = String(words[i]?.word ?? "");
-            for (let c = 0; c < wStr.length; c++) {
-                const ch = wStr[c];
-                if (inTag) {
-                    if (ch === ">") inTag = false;
-                    continue;
+
+        for (let c = 0; c < wStr.length; c++) {
+            const ch = wStr[c];
+            if (inTag) {
+                if (ch === ">") inTag = false;
+                if (inBg) {
+                    bgBuf += ch;
+                    rawBuf += ch;
+                } else {
+                    mainBuf += ch;
                 }
-                if (ch === "<") {
-                    inTag = true;
-                    continue;
+                continue;
+            }
+            if (ch === "<") {
+                inTag = true;
+                if (inBg) {
+                    bgBuf += ch;
+                    rawBuf += ch;
+                } else {
+                    mainBuf += ch;
                 }
-                if (ch === "(" || ch === "（") depth++;
-                else if (ch === ")" || ch === "）") {
-                    depth--;
-                    if (depth === 0) {
-                        const after = wStr.slice(c + 1);
-                        let bgWords;
-                        let mainWords;
-                        if (!after.trim()) {
-                            bgWords = words.slice(0, i + 1);
-                            mainWords = words.slice(i + 1);
-                        } else {
-                            bgWords = [...words.slice(0, i), { ...words[i], word: wStr.slice(0, c + 1) }];
-                            mainWords = [{ ...words[i], word: after.replace(/^[\s,，、]+/, "") }, ...words.slice(i + 1)];
-                        }
-                        while (mainWords.length > 1 && /^[,，、;；\s]+$/.test(String(mainWords[0]?.word ?? ""))) {
-                            mainWords = mainWords.slice(1);
-                        }
-                        return bgWords.length > 0 && mainWords.length > 0 ? { bgWords, mainWords } : null;
+                continue;
+            }
+            if (!inBg) {
+                if (ch === "(" || ch === "（") {
+                    if (mainBuf) {
+                        appendMainTokenCleanly(mainWords, { ...w, word: mainBuf });
+                        mainBuf = "";
                     }
-                    if (depth < 0) return null;
+                    inBg = true;
+                    depth = 1;
+                    curGroupWords = [];
+                    curRawFallback = [];
+                    rawBuf = ch;
+                    bgBuf = "";
+                } else {
+                    mainBuf += ch;
+                }
+            } else {
+                rawBuf += ch;
+                if (ch === "(" || ch === "（") {
+                    depth++;
+                    bgBuf += ch;
+                } else if (ch === ")" || ch === "）") {
+                    depth--;
+                    if (depth > 0) {
+                        bgBuf += ch;
+                    } else {
+                        if (bgBuf) curGroupWords.push({ ...w, word: bgBuf });
+                        curRawFallback.push({ ...w, word: rawBuf });
+                        bgBuf = "";
+                        rawBuf = "";
+                        const groupRaw = curRawFallback.map((t) => t.word).join("").trim();
+                        if (!NON_VOCAL_PAREN_RE.test(groupRaw) && hasVocalChars(groupRaw)) {
+                            const cleaned = trimGroupEdgeSpaces(curGroupWords);
+                            if (cleaned.length > 0) {
+                                bgGroups.push(cleaned);
+                                justExitedBg = true;
+                            }
+                        } else {
+                            for (const rf of curRawFallback) appendMainTokenCleanly(mainWords, rf);
+                        }
+                        inBg = false;
+                        curGroupWords = [];
+                        curRawFallback = [];
+                    }
+                } else {
+                    bgBuf += ch;
                 }
             }
         }
+
+        if (inBg) {
+            if (bgBuf) curGroupWords.push({ ...w, word: bgBuf });
+            if (rawBuf) curRawFallback.push({ ...w, word: rawBuf });
+        } else if (mainBuf) {
+            let cleanMainBuf = mainBuf;
+            if (justExitedBg && mainWords.length === 0) {
+                cleanMainBuf = cleanMainBuf.replace(/^[\s,，、;；]+/, "");
+            }
+            justExitedBg = false;
+            if (cleanMainBuf) appendMainTokenCleanly(mainWords, { ...w, word: cleanMainBuf });
+        }
+    }
+
+    if (inBg || bgGroups.length === 0 || mainWords.length === 0) {
         return null;
     }
 
-    if (position === "below") {
-        const lastIdx = words.length - 1;
-        const lastTrimmed = String(words[lastIdx]?.word ?? "").trimEnd();
-        const lastCh = lastTrimmed[lastTrimmed.length - 1];
-        if (lastCh !== ")" && lastCh !== "）") {
-            return null;
+    if (mainWords.length > 1 && /^[,，、;；\s]+$/.test(String(mainWords[0]?.word ?? ""))) {
+        mainWords.shift();
+    }
+    if (mainWords.length === 0) return null;
+    mainWords[mainWords.length - 1].word = String(mainWords[mainWords.length - 1].word || "").replace(/\s+$/, "");
+
+    const bgWords = [];
+    for (let g = 0; g < bgGroups.length; g++) {
+        if (g > 0) {
+            const sepTime = bgGroups[g][0]?.startTime ?? bgGroups[g - 1][bgGroups[g - 1].length - 1]?.endTime ?? 0;
+            bgWords.push({ word: " · ", startTime: sepTime, endTime: sepTime, time: 0 });
         }
-        let depth = 0;
-        let inTag = false;
-        for (let i = lastIdx; i >= 0; i--) {
-            const wStr = String(words[i]?.word ?? "");
-            for (let c = wStr.length - 1; c >= 0; c--) {
-                const ch = wStr[c];
-                if (inTag) {
-                    if (ch === "<") inTag = false;
-                    continue;
-                }
-                if (ch === ">") {
-                    inTag = true;
-                    continue;
-                }
-                if (ch === ")" || ch === "）") depth++;
-                else if (ch === "(" || ch === "（") {
-                    depth--;
-                    if (depth === 0) {
-                        const before = wStr.slice(0, c);
-                        let mainWords;
-                        let bgWords;
-                        if (!before.trim()) {
-                            mainWords = words.slice(0, i);
-                            bgWords = words.slice(i);
-                        } else {
-                            mainWords = [...words.slice(0, i), { ...words[i], word: before.trimEnd() }];
-                            bgWords = [{ ...words[i], word: wStr.slice(c) }, ...words.slice(i + 1)];
-                        }
-                        while (mainWords.length > 1 && /^[,，、;；\s]+$/.test(String(mainWords[mainWords.length - 1]?.word ?? ""))) {
-                            mainWords = mainWords.slice(0, -1);
-                        }
-                        return bgWords.length > 0 && mainWords.length > 0 ? { bgWords, mainWords } : null;
-                    }
-                    if (depth < 0) return null;
-                }
-            }
-        }
+        bgWords.push(...bgGroups[g]);
     }
 
-    return null;
+    return bgWords.length > 0 && mainWords.length > 0 ? { bgWords, mainWords } : null;
 };
 
 const isStandaloneBackingLine = (line) => {
@@ -1302,13 +1399,12 @@ const renderSpeakerBadge = (label) => {
 
 const renderBackingVocal = ({ bgVocal, isActive, keepSyncAlive, isKara, tempoBpm, nextLineStartTime, position = "below" }) => {
     if (!bgVocal || !bgVocal.text) return null;
-    const rawBgText = typeof bgVocal.text === "string" ? bgVocal.text.trim() : "";
+    const rawBgText = typeof bgVocal.text === "string" ? stripOuterBackingParens(bgVocal.text) : "";
     if (!rawBgText && !Array.isArray(bgVocal.words)) return null;
-    const hasParens = /^[\(\（].*[\)\）]$/.test(rawBgText);
-    const bgWords = Array.isArray(bgVocal.words) && bgVocal.words.length > 0 ? bgVocal.words : null;
+    const bgWords = Array.isArray(bgVocal.words) && bgVocal.words.length > 0 ? stripBackingWordsParens(bgVocal.words) : null;
     const useBgKaraoke = Boolean(isKara && bgWords);
     const posClass = position === "above" ? " lyrics-bg-above" : "";
-    const className = `lyrics-lyricsContainer-LyricsLine-bg${posClass}${useBgKaraoke ? " lyrics-line-karaoke" : ""}${hasParens ? "" : " lyrics-bg-auto-parens"}`;
+    const className = `lyrics-lyricsContainer-LyricsLine-bg${posClass}${useBgKaraoke ? " lyrics-line-karaoke" : ""}`;
 
     return react.createElement(
         "p",
@@ -1349,6 +1445,7 @@ const renderLyricsLineContent = ({
     isKara,
     speakerLabel,
     bgVocal,
+    isBackground = false,
 }) => {
     let displayMainText = mainText;
     let displaySubText = subText;
@@ -1358,11 +1455,24 @@ const renderLyricsLineContent = ({
     let bgPosition = resolvedBgVocal?.position || "below";
     let mainStartTime = startTime;
 
-    const mainSplit = !resolvedBgVocal && typeof mainText === "string" ? extractEdgeBackingText(mainText) : null;
+    if (isBackground && !resolvedBgVocal) {
+        if (typeof displayMainText === "string") displayMainText = stripOuterBackingParens(displayMainText);
+        if (typeof displaySubText === "string" && displaySubText.trim() !== "Fetching translation...") {
+            displaySubText = stripOuterBackingParens(displaySubText);
+        }
+        if (typeof displaySubText2 === "string" && displaySubText2.trim() !== "Fetching translation...") {
+            displaySubText2 = stripOuterBackingParens(displaySubText2);
+        }
+        if (Array.isArray(effectiveMainWords) && effectiveMainWords.length > 0) {
+            effectiveMainWords = stripBackingWordsParens(effectiveMainWords);
+        }
+    }
+
+    const mainSplit = !resolvedBgVocal && !isBackground && typeof mainText === "string" ? extractInlineBackingText(mainText) : null;
     if (mainSplit) {
         bgPosition = mainSplit.position;
         const wordSplit = Array.isArray(lineWords) && lineWords.length > 0
-            ? splitWordsByEdgeParen(lineWords, bgPosition)
+            ? splitWordsByBackingParens(lineWords)
             : null;
         let bgWords = null;
         let bgStart = startTime;
@@ -1388,7 +1498,7 @@ const renderLyricsLineContent = ({
         if (!resolvedBgVocal || typeof val !== "string") return { bg: null, main: val };
         const trimmed = val.trim();
         if (!trimmed || trimmed === "Fetching translation...") return { bg: null, main: val };
-        const split = extractEdgeBackingText(val);
+        const split = extractInlineBackingText(val);
         return split ? { bg: split.bgText, main: split.mainText } : { bg: null, main: val };
     };
 
@@ -1708,6 +1818,7 @@ const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, i
                                 isKara,
                                 speakerLabel: vMeta.showSpeakerLabel,
                                 bgVocal,
+                                isBackground: Boolean(vMeta.isBackground),
                             })
                         );
                     })
@@ -1876,6 +1987,7 @@ const SyncedExpandedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copy
                         isKara,
                         speakerLabel: vMeta.showSpeakerLabel,
                         bgVocal,
+                        isBackground: Boolean(vMeta.isBackground),
                     })
                 );
             })

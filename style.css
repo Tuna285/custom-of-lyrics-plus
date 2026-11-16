@@ -816,16 +816,6 @@ rt {
   opacity: 0.88;
 }
 
-.lyrics-lyricsContainer-LyricsLine-bg.lyrics-bg-auto-parens::before {
-  content: "(";
-  opacity: 0.72;
-}
-
-.lyrics-lyricsContainer-LyricsLine-bg.lyrics-bg-auto-parens::after {
-  content: ")";
-  opacity: 0.72;
-}
-
 .lyrics-lyricsContainer-LyricsContainer.video-bg-active .lyrics-lyricsContainer-LyricsLine-bg,
 .lyrics-lyricsContainer-LyricsContainer.video-bg-active .lyrics-lyricsContainer-LyricsLine-bg-sub {
   text-shadow: 0 1px 6px rgba(0, 0, 0, 0.75);
