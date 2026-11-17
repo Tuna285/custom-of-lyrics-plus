@@ -3539,26 +3539,40 @@ input[type="range"].lp-range::-moz-range-track {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
-  margin-top: 1px;
-  border: none;
+  width: 42px;
+  height: 42px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.08);
-  color: rgba(255, 255, 255, 0.72);
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.86);
+  box-shadow:
+    0 6px 18px rgba(0, 0, 0, 0.2),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
   cursor: pointer;
-  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), background 0.16s ease, color 0.16s ease;
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), background 0.18s ease, border-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.lp-artwork-heart-btn svg {
+  display: block;
+  overflow: visible;
 }
 
 .lp-artwork-heart-btn:hover {
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.28);
   color: #ffffff;
   transform: scale(1.08);
 }
 
+.lp-artwork-heart-btn:active {
+  transform: scale(0.94);
+}
+
 .lp-artwork-heart-btn.is-liked {
   color: var(--lp-accent, #1ed760);
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(30, 215, 96, 0.2);
+  border-color: rgba(30, 215, 96, 0.48);
+  box-shadow: 0 6px 20px rgba(30, 215, 96, 0.28);
 }
 
 .lp-artwork-artist {
@@ -3604,16 +3618,17 @@ input[type="range"].lp-range::-moz-range-track {
 .lp-artwork-progress-track {
   position: relative;
   width: 100%;
-  height: 5px;
+  height: 6px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.2);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22);
   overflow: visible;
   transition: height 0.16s ease;
 }
 
 .lp-artwork-progress-bar:hover .lp-artwork-progress-track,
 .lp-artwork-progress-bar.is-dragging .lp-artwork-progress-track {
-  height: 7px;
+  height: 9px;
 }
 
 .lp-artwork-progress-fill {
@@ -3621,27 +3636,29 @@ input[type="range"].lp-range::-moz-range-track {
   height: 100%;
   width: 0%;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.94);
-  box-shadow: 0 0 10px rgba(255, 255, 255, 0.3);
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.88), #ffffff);
+  box-shadow: 0 0 12px rgba(255, 255, 255, 0.38);
 }
 
 .lp-artwork-progress-thumb {
   position: absolute;
   top: 50%;
   left: 0%;
-  width: 12px;
-  height: 12px;
+  width: 13px;
+  height: 13px;
   border-radius: 50%;
   background: #ffffff;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
-  transform: translate(-50%, -50%) scale(0);
-  transition: transform 0.14s ease;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
+  transform: translate(-50%, -50%) scale(0.8);
+  opacity: 0.92;
+  transition: transform 0.14s ease, opacity 0.14s ease;
   pointer-events: none;
 }
 
 .lp-artwork-progress-bar:hover .lp-artwork-progress-thumb,
 .lp-artwork-progress-bar.is-dragging .lp-artwork-progress-thumb {
-  transform: translate(-50%, -50%) scale(1);
+  transform: translate(-50%, -50%) scale(1.16);
+  opacity: 1;
 }
 
 .lp-artwork-time-row {
@@ -3652,15 +3669,23 @@ input[type="range"].lp-range::-moz-range-track {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--lyrics-color-active, #ffffff);
-  opacity: 0.64;
+  opacity: 0.72;
 }
 
 .lp-artwork-transport {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-inline: 4px;
-  margin-top: 6px;
+  gap: 6px;
+  padding: 8px 14px;
+  margin-top: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 14px 32px rgba(0, 0, 0, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(18px);
 }
 
 .lp-artwork-btn {
@@ -3668,46 +3693,58 @@ input[type="range"].lp-range::-moz-range-track {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 38px;
-  height: 38px;
-  border: none;
+  width: 46px;
+  height: 46px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 50%;
-  background: transparent;
+  background: rgba(255, 255, 255, 0.08);
   color: var(--lyrics-color-active, #ffffff);
-  opacity: 0.84;
+  opacity: 0.92;
   cursor: pointer;
-  transition: transform 0.14s ease, opacity 0.14s ease, background 0.16s ease, color 0.16s ease;
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.16s ease, background 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.lp-artwork-btn svg {
+  display: block;
+  overflow: visible;
 }
 
 .lp-artwork-btn:hover {
   opacity: 1;
-  background: rgba(255, 255, 255, 0.12);
-  transform: scale(1.07);
+  background: rgba(255, 255, 255, 0.2);
+  border-color: rgba(255, 255, 255, 0.26);
+  transform: scale(1.08);
 }
 
 .lp-artwork-btn:active {
-  transform: scale(0.95);
+  transform: scale(0.94);
 }
 
 .lp-artwork-btn--sub {
-  width: 34px;
-  height: 34px;
-  opacity: 0.54;
+  width: 42px;
+  height: 42px;
+  border-color: transparent;
+  background: transparent;
+  opacity: 0.76;
 }
 
 .lp-artwork-btn--sub:hover {
-  opacity: 0.92;
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.16);
 }
 
 .lp-artwork-btn--sub.is-active {
   opacity: 1;
   color: var(--lp-accent, #1ed760);
+  background: rgba(30, 215, 96, 0.18);
+  border-color: rgba(30, 215, 96, 0.34);
 }
 
 .lp-artwork-btn--sub.is-active::after {
   content: "";
   position: absolute;
-  bottom: 3px;
+  bottom: 4px;
   width: 4px;
   height: 4px;
   border-radius: 50%;
@@ -3715,17 +3752,24 @@ input[type="range"].lp-range::-moz-range-track {
 }
 
 .lp-artwork-btn--play {
-  width: 52px;
-  height: 52px;
-  background: rgba(255, 255, 255, 0.94);
+  width: 58px;
+  height: 58px;
+  border: none;
+  background: linear-gradient(180deg, #ffffff 0%, #eaecef 100%);
   color: #121216;
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.34);
+  box-shadow:
+    0 10px 26px rgba(0, 0, 0, 0.36),
+    0 0 0 4px rgba(255, 255, 255, 0.14);
   opacity: 1;
 }
 
 .lp-artwork-btn--play:hover {
   background: #ffffff;
-  transform: scale(1.07);
+  border: none;
+  box-shadow:
+    0 12px 30px rgba(0, 0, 0, 0.42),
+    0 0 0 6px rgba(255, 255, 255, 0.22);
+  transform: scale(1.08);
 }
 
 @container (max-width: 980px) {
@@ -3742,6 +3786,38 @@ input[type="range"].lp-range::-moz-range-track {
   }
   .lp-artwork-title {
     font-size: clamp(18px, 2vw, 22px);
+  }
+  .lp-artwork-heart-btn {
+    width: 36px;
+    height: 36px;
+  }
+  .lp-artwork-heart-btn svg {
+    width: 17px;
+    height: 17px;
+  }
+  .lp-artwork-transport {
+    padding: 6px 8px;
+    gap: 2px;
+  }
+  .lp-artwork-btn {
+    width: 38px;
+    height: 38px;
+  }
+  .lp-artwork-btn--sub {
+    width: 34px;
+    height: 34px;
+  }
+  .lp-artwork-btn--play {
+    width: 46px;
+    height: 46px;
+  }
+  .lp-artwork-btn svg {
+    width: 18px;
+    height: 18px;
+  }
+  .lp-artwork-btn--play svg {
+    width: 20px;
+    height: 20px;
   }
   .lyrics-lyricsContainer-LyricsContainer.is-split-layout
     :is(.lyrics-lyricsContainer-SyncedLyrics, .lyrics-lyricsContainer-UnsyncedLyricsPage)
