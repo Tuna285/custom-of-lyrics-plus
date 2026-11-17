@@ -1008,8 +1008,6 @@ div.lyrics-tabBar-headerItemLink {
   --word-progress: 100%;
   --word-mask-start: 100%;
   --word-mask-end: 100%;
-  -webkit-mask-image: none;
-  mask-image: none;
 }
 
 .lyrics-lyricsContainer-LyricsLine-active .lyrics-lyricsContainer-Karaoke-Word,
