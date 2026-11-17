@@ -162,7 +162,12 @@ class LyricsContainer extends react.Component {
 			versionIndex2: 0,
 			isFullscreen: false,
 			isFADMode: false,
-			splitEligible: false,
+			splitEligible: Boolean(
+				CONFIG.visual["split-artwork-layout"] &&
+				typeof document !== "undefined" &&
+				!document.getElementById("fad-lyrics-plus-container") &&
+				(typeof window !== "undefined" ? window.innerWidth >= 820 : false)
+			),
 			isCached: false,
 			language: null,
 			error: null,
@@ -1531,6 +1536,16 @@ class LyricsContainer extends react.Component {
 			const rightSidebar = document.querySelector(".Root__right-sidebar");
 			if (rightSidebar) this._layoutResizeObserver.observe(rightSidebar);
 		}
+		if (typeof MutationObserver === "function") {
+			const topContainer = document.querySelector(".Root__top-container");
+			if (topContainer) {
+				this._layoutMutationObserver = new MutationObserver(this._onLayoutResize);
+				this._layoutMutationObserver.observe(topContainer, {
+					attributes: true,
+					attributeFilter: ["style", "class"],
+				});
+			}
+		}
 		window.addEventListener("resize", this._onLayoutResize);
 		requestAnimationFrame(() => this._updateSplitLayoutState());
 
@@ -1556,18 +1571,22 @@ class LyricsContainer extends react.Component {
 
 	_isRightSidebarExpanded() {
 		if (this.state.isFullscreen || this.state.isFADMode) return false;
-		const selectors = [
-			".Root__right-sidebar aside",
-			".Root__right-sidebar",
-			"[data-testid='right-sidebar']",
-		];
-		for (const sel of selectors) {
-			const el = document.querySelector(sel);
-			if (!el) continue;
-			const rect = el.getBoundingClientRect();
-			if (rect.width > 50 && rect.height > 50) return true;
+		const topEl = document.querySelector(".Root__top-container");
+		if (topEl) {
+			const rsVar = parseFloat(getComputedStyle(topEl).getPropertyValue("--right-sidebar-width"));
+			if (Number.isFinite(rsVar)) {
+				return rsVar >= 180;
+			}
 		}
-		return false;
+		const el = document.querySelector(".Root__right-sidebar");
+		if (!el) return false;
+		const cs = getComputedStyle(el);
+		if (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity || "1") < 0.05) {
+			return false;
+		}
+		const rect = el.getBoundingClientRect();
+		const vw = window.innerWidth || document.documentElement.clientWidth || 1920;
+		return rect.width >= 200 && rect.height >= 200 && rect.left < vw - 120 && rect.right > 60;
 	}
 
 	_updateSplitLayoutState() {
@@ -1592,6 +1611,7 @@ class LyricsContainer extends react.Component {
 			clearTimeout(this._pretranslateChipTimeout);
 		}
 		this._layoutResizeObserver?.disconnect();
+		this._layoutMutationObserver?.disconnect();
 		if (this._onLayoutResize) {
 			window.removeEventListener("resize", this._onLayoutResize);
 		}
