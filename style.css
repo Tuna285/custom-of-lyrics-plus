@@ -516,7 +516,6 @@
   .lyrics-lyricsContainer-LyricsLine-active {
   opacity: 1;
   transform: scale(1.015);
-  will-change: transform, opacity;
   text-shadow:
     0 0 14px rgba(255, 255, 255, 0.26),
     0 2px 8px rgba(0, 0, 0, 0.35);
@@ -544,7 +543,6 @@
   color: var(--lyrics-color-active);
   opacity: 1;
   transform: scale(1.015);
-  will-change: transform, opacity;
   filter: none !important;
   /* Ambient glow effect for active line */
   text-shadow:
@@ -570,7 +568,7 @@
 .lyrics-lyricsContainer-SyncedLyrics
   .lyrics-lyricsContainer-LyricsLine.lyrics-lyricsContainer-LyricsLine-paddingLine {
   opacity: 0;
-  transform: scale(0.94);
+  transform: scale(0.985);
   pointer-events: none;
   transition-duration: 0.48s, 0.42s, 0.46s, 0.2s;
   transition-timing-function:
@@ -966,7 +964,7 @@ div.lyrics-tabBar-headerItemLink {
   --karaoke-unsung-alpha: 0.54;
   display: inline-block;
   vertical-align: baseline;
-  white-space: pre-wrap;
+  white-space: normal;
   color: var(--lyrics-color-active);
   -webkit-text-fill-color: currentColor;
   opacity: var(--karaoke-line-alpha, 1);

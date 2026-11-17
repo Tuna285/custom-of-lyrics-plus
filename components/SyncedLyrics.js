@@ -594,7 +594,8 @@ const useAutoSnapScroller = ({
         if (targetIdx < 0) return;
 
         const movingDown = deltaPx >= 0;
-        const nudgePx = movingDown ? 1.8 : -1.8;
+        const amp = Math.min(1.0, Math.max(0.45, Math.abs(deltaPx) * 0.012));
+        const nudgePx = movingDown ? amp : -amp;
         const startIdx = Math.max(0, targetIdx - 2);
         const endIdx = Math.min(lines.length - 1, targetIdx + 5);
         const created = [];
@@ -611,12 +612,12 @@ const useAutoSnapScroller = ({
                 const anim = el.animate(
                     [
                         { offset: 0, transform: "translate3d(0, 0px, 0)", easing: "cubic-bezier(0.33, 1, 0.68, 1)" },
-                        { offset: 0.28, transform: `translate3d(0, ${nudgePx}px, 0)`, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+                        { offset: 0.28, transform: `translate3d(0, ${nudgePx.toFixed(3)}px, 0)`, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
                         { offset: 1, transform: "translate3d(0, 0px, 0)" },
                     ],
                     {
-                        duration: 380,
-                        delay: Math.min(130, waveIndex * 22),
+                        duration: 320,
+                        delay: Math.min(84, waveIndex * 14),
                         composite: "add",
                         fill: "none",
                     }
@@ -634,8 +635,10 @@ const useAutoSnapScroller = ({
         cascadeAnimsRef.current = created;
     }, [cancelCascadeWave]);
 
-    const cancelSpringScroll = useCallback(({ commit = true, resetTransform = true } = {}) => {
-        cancelCascadeWave();
+    const cancelSpringScroll = useCallback(({ commit = true, resetTransform = true, cancelCascade = true } = {}) => {
+        if (cancelCascade) {
+            cancelCascadeWave();
+        }
         const activeSpring = springStateRef.current;
         const container = containerRef?.current;
         if (activeSpring) {
@@ -670,7 +673,7 @@ const useAutoSnapScroller = ({
         }
     }, []);
 
-    const scrollToTarget = useCallback((behavior = "smooth") => {
+    const scrollToTarget = useCallback((behavior = "smooth", { triggerCascade = true } = {}) => {
         if (!enabled) return false;
         const container = containerRef.current;
         const target = targetRef.current;
@@ -716,7 +719,7 @@ const useAutoSnapScroller = ({
             reducedMotion: false,
             canAnimate,
         })) {
-            cancelSpringScroll({ commit: false, resetTransform: false });
+            cancelSpringScroll({ commit: false, resetTransform: false, cancelCascade: triggerCascade });
             container.scrollTop = nextTop;
             const actualTargetTop = Number.isFinite(container.scrollTop) ? container.scrollTop : nextTop;
             const initialOffset = currentTop - actualTargetTop;
@@ -737,7 +740,9 @@ const useAutoSnapScroller = ({
             };
             springStateRef.current = state;
             setContentTransformY(content, -initialOffset);
-            triggerCascadeWave(content, target, -initialOffset);
+            if (triggerCascade) {
+                triggerCascadeWave(content, target, -initialOffset);
+            }
 
             const tick = (frameTimeMs) => {
                 if (springStateRef.current !== state) return;
@@ -875,7 +880,7 @@ const useAutoSnapScroller = ({
                     if (Math.abs(updatedTop - activeSpring.targetTop) < 1) {
                         return;
                     }
-                    scrollToTarget("smooth");
+                    scrollToTarget("smooth", { triggerCascade: false });
                     return;
                 }
                 scrollToTarget("auto");

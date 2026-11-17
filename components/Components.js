@@ -1055,30 +1055,63 @@ const getTokenRangeBounds = (tokens) => {
 const renderKaraokeWordList = (tokens, pos, lineRelease, lineAlpha, keyPrefix = "", wordRefs = null, tempoBpm = KARAOKE_DEFAULT_BPM, isLineActive = true, isSubLine = false) => {
     const { firstStart, lastEnd } = getTokenRangeBounds(tokens);
     const isSingingOverlap = !isLineActive && Number.isFinite(firstStart) && Number.isFinite(lastEnd) && pos >= firstStart && pos < lastEnd;
-    return tokens.map((token, index) => {
+    const nodes = [];
+    let prevEndedWithSpace = false;
+
+    for (let index = 0; index < tokens.length; index++) {
+        const token = tokens[index];
+        const rawWord = String(token?.word ?? "");
+        if (!/\S/.test(rawWord)) {
+            if (wordRefs) wordRefs.current[index] = null;
+            if (nodes.length > 0 && !prevEndedWithSpace && rawWord.length > 0) {
+                nodes.push(" ");
+                prevEndedWithSpace = true;
+            }
+            continue;
+        }
+
+        const hasLeadSpace = /^[ \t\r\n]+/.test(rawWord);
+        const hasTrailSpace = /[ \t\r\n]+$/.test(rawWord);
+        if (hasLeadSpace && nodes.length > 0 && !prevEndedWithSpace) {
+            nodes.push(" ");
+        }
+
+        const trimmedWord = rawWord.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
+        const trimmedHtml = token.isHtml ? String(token.html || "").replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "") : null;
+
         const { state, className } = getKaraokeTokenAppearance(token, pos, lineRelease, tempoBpm, isSubLine);
         const finalClassName = isSingingOverlap ? `${className} is-singing-overlap` : className;
-        return react.createElement(
-            "span",
-            {
-                key: `${keyPrefix}${index}`,
-                ...(wordRefs ? { ref: (el) => { wordRefs.current[index] = el; } } : {}),
-                className: finalClassName,
-                style: {
-                    "--word-progress": state.progressPct,
-                    "--word-mask-start": state.maskStartPct,
-                    "--word-mask-end": state.maskEndPct,
-                    "--word-lift": state.liftEm,
-                    "--word-scale": state.scale,
-                    "--word-glow-alpha": state.glowAlpha,
-                    "--karaoke-line-alpha": lineAlpha,
-                    "--word-duration": `${token.duration}ms`,
+        nodes.push(
+            react.createElement(
+                "span",
+                {
+                    key: `${keyPrefix}${index}`,
+                    ...(wordRefs ? { ref: (el) => { wordRefs.current[index] = el; } } : {}),
+                    className: finalClassName,
+                    style: {
+                        "--word-progress": state.progressPct,
+                        "--word-mask-start": state.maskStartPct,
+                        "--word-mask-end": state.maskEndPct,
+                        "--word-lift": state.liftEm,
+                        "--word-scale": state.scale,
+                        "--word-glow-alpha": state.glowAlpha,
+                        "--karaoke-line-alpha": lineAlpha,
+                        "--word-duration": `${token.duration}ms`,
+                    },
+                    ...(token.isHtml ? { dangerouslySetInnerHTML: { __html: trimmedHtml } } : {}),
                 },
-                ...(token.isHtml ? { dangerouslySetInnerHTML: { __html: token.html } } : {}),
-            },
-            token.isHtml ? null : token.word
+                token.isHtml ? null : trimmedWord
+            )
         );
-    });
+        prevEndedWithSpace = false;
+
+        if (hasTrailSpace && index < tokens.length - 1) {
+            nodes.push(" ");
+            prevEndedWithSpace = true;
+        }
+    }
+
+    return nodes;
 };
 
 const renderKaraokeTokens = ({ tokens, pos, nextLineStartTime, keyPrefix = "", wordRefs = null, fallbackTokens = null, tempoBpm = KARAOKE_DEFAULT_BPM, isLineActive = true, isSubLine = false }) => {
