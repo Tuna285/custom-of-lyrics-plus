@@ -276,8 +276,8 @@
                                 onClick: handleToggleHeart,
                             },
                             react.createElement("svg", {
-                                width: 20,
-                                height: 20,
+                                width: 22,
+                                height: 22,
                                 viewBox: "0 0 24 24",
                                 fill: playerFlags.isLiked ? "currentColor" : "none",
                                 stroke: "currentColor",
@@ -288,8 +288,13 @@
                             })
                         )
                     ),
-                    info.artist && react.createElement("p", { className: "lp-artwork-artist", title: info.artist }, info.artist),
-                    subAlbumText && react.createElement("p", { className: "lp-artwork-album", title: subAlbumText }, subAlbumText)
+                    (info.artist || subAlbumText) &&
+                        react.createElement(
+                            "div",
+                            { className: "lp-artwork-sub-row" },
+                            info.artist && react.createElement("p", { className: "lp-artwork-artist", title: info.artist }, info.artist),
+                            subAlbumText && react.createElement("p", { className: "lp-artwork-album", title: subAlbumText }, subAlbumText)
+                        )
                 ),
                 react.createElement(
                     "div",
@@ -351,8 +356,8 @@
                                 onClick: () => Spicetify.Player?.back?.(),
                             },
                             react.createElement("svg", {
-                                width: 22,
-                                height: 22,
+                                width: 26,
+                                height: 26,
                                 viewBox: "0 0 24 24",
                                 fill: "currentColor",
                                 dangerouslySetInnerHTML: { __html: ICON_PREV },
@@ -367,8 +372,8 @@
                                 onClick: () => Spicetify.Player?.togglePlay?.(),
                             },
                             react.createElement("svg", {
-                                width: 24,
-                                height: 24,
+                                width: 34,
+                                height: 34,
                                 viewBox: "0 0 24 24",
                                 fill: "currentColor",
                                 dangerouslySetInnerHTML: { __html: playerFlags.isPaused ? ICON_PLAY : ICON_PAUSE },
@@ -383,8 +388,8 @@
                                 onClick: () => Spicetify.Player?.next?.(),
                             },
                             react.createElement("svg", {
-                                width: 22,
-                                height: 22,
+                                width: 26,
+                                height: 26,
                                 viewBox: "0 0 24 24",
                                 fill: "currentColor",
                                 dangerouslySetInnerHTML: { __html: ICON_NEXT },
