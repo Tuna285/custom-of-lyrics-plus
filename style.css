@@ -675,7 +675,7 @@ rt {
   width: min(920px, calc(100% - clamp(24px, 8%, 140px)));
   margin-inline: auto;
   margin-block: 0.11em;
-  padding: 0.28em 0.6em;
+  padding: 0.28em calc(var(--lyrics-font-size, 32px) * 0.6);
   border-radius: 0.42em;
   box-sizing: border-box;
 }
