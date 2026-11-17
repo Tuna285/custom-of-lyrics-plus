@@ -458,7 +458,7 @@
 
 .lyrics-lyricsContainer-SyncedLyrics .lyrics-lyricsContainer-LyricsLine {
   opacity: 0.92;
-  transform: scale(0.985);
+  transform: scale(1);
   transform-origin: var(--lyrics-align-text, center);
   transition-property: transform, color, opacity, background-color;
   transition-duration: 0.55s, 0.48s, 0.48s, 0.2s;
@@ -499,7 +499,7 @@
   .lyrics-lyricsContainer-LyricsLine {
   opacity: 0.92;
   transform-origin: var(--lyrics-align-text, center);
-  transform: scale(0.988);
+  transform: scale(1);
   transition:
     color 0.48s cubic-bezier(0.37, 0, 0.63, 1),
     opacity 0.48s cubic-bezier(0.37, 0, 0.63, 1),
@@ -515,10 +515,8 @@
 .lyrics-lyricsContainer-UnsyncedLyricsPage.is-synced
   .lyrics-lyricsContainer-LyricsLine-active {
   opacity: 1;
-  transform: scale(1.015);
-  text-shadow:
-    0 0 14px rgba(255, 255, 255, 0.26),
-    0 2px 8px rgba(0, 0, 0, 0.35);
+  transform: scale(1);
+  text-shadow: none;
 }
 
 .lyrics-lyricsContainer-UnsyncedLyricsPage
@@ -542,13 +540,9 @@
   .lyrics-lyricsContainer-LyricsLine.lyrics-lyricsContainer-LyricsLine-active {
   color: var(--lyrics-color-active);
   opacity: 1;
-  transform: scale(1.015);
+  transform: scale(1);
   filter: none !important;
-  /* Ambient glow effect for active line */
-  text-shadow:
-    0 0 16px rgba(255, 255, 255, 0.3),
-    0 0 32px rgba(255, 255, 255, 0.12),
-    0 2px 8px rgba(0, 0, 0, 0.35);
+  text-shadow: none;
 }
 
 .lyrics-lyricsContainer-SyncedLyrics.user-scrolling
@@ -568,7 +562,7 @@
 .lyrics-lyricsContainer-SyncedLyrics
   .lyrics-lyricsContainer-LyricsLine.lyrics-lyricsContainer-LyricsLine-paddingLine {
   opacity: 0;
-  transform: scale(0.985);
+  transform: scale(1);
   pointer-events: none;
   transition-duration: 0.48s, 0.42s, 0.46s, 0.2s;
   transition-timing-function:
