@@ -100,7 +100,12 @@ const ProviderAMLL = (() => {
     const titles = getMetaValues(raw.metadata, "musicName");
     const artists = getMetaValues(raw.metadata, "artists");
     const normTitles = [...new Set(titles.flatMap((t) => [normalizeText(t), normalizeTitle(t)]).filter(Boolean))];
-    const normArtists = [...new Set(artists.map(normalizeText).filter(Boolean))];
+    const toRomaji = typeof Utils !== "undefined" && typeof Utils.kanaToRomaji === "function" ? Utils.kanaToRomaji.bind(Utils) : null;
+    const normArtists = [...new Set(artists.flatMap((a) => {
+      const n = normalizeText(a);
+      const r = toRomaji && /[\u3040-\u30ff]/.test(a || "") ? normalizeText(toRomaji(a)) : "";
+      return r && r !== n ? [n, r] : [n];
+    }).filter(Boolean))];
 
     return {
       id: raw.id || spotifyIds[0] || "",
@@ -164,12 +169,23 @@ const ProviderAMLL = (() => {
 
     if (!candidateTitles.length || !candidateArtists.length) return null;
 
+    const U = typeof Utils !== "undefined" ? Utils : (typeof window !== "undefined" ? window.LyricsPlus?.Utils : null);
+    const wordArtistMatch = (a, ca) => {
+      if (!a || !ca) return false;
+      if (a === ca) return true;
+      const shorter = a.length <= ca.length ? a : ca;
+      const longer = a.length <= ca.length ? ca : a;
+      return shorter.length >= 2 && ` ${longer} `.includes(` ${shorter} `);
+    };
+
     return (
-      entries.find(
-        (entry) =>
-          entry.normTitles.some((t) => candidateTitles.includes(t)) &&
-          entry.normArtists.some((a) => candidateArtists.some((ca) => a === ca || a.includes(ca) || ca.includes(a)))
-      ) || null
+      entries.find((entry) => {
+        if (!entry.normTitles.some((t) => candidateTitles.includes(t))) return false;
+        if (U?.matchArtistNames && entry.artist && info.artist && U.matchArtistNames(entry.artist, info.artist).matched) {
+          return true;
+        }
+        return entry.normArtists.some((a) => candidateArtists.some((ca) => wordArtistMatch(a, ca)));
+      }) || null
     );
   }
 
@@ -230,6 +246,26 @@ const ProviderAMLL = (() => {
       const startsTitle = entry.normTitles.some((t) => t.startsWith(cleanQ) || cleanQ.startsWith(t));
       const score = (idExact ? 100 : 0) + (exactTitle ? 30 : 0) + (startsTitle ? 10 : 0) + tokenHits * 3;
       scored.push({ entry, score });
+    }
+
+    // Fallback when primary combined query found nothing (e.g. Romanized "Title Artist" vs CJK/Kanji artist)
+    if (scored.length === 0 && info?.title) {
+      const infoTitleNorm = normalizeTitle(info.title) || normalizeText(info.title);
+      const infoTitleTokens = infoTitleNorm ? infoTitleNorm.split(" ").filter(Boolean) : [];
+      const U = typeof Utils !== "undefined" ? Utils : (typeof window !== "undefined" ? window.LyricsPlus?.Utils : null);
+      if (infoTitleTokens.length > 0) {
+        for (const entry of entries) {
+          if (!entry) continue;
+          const joinedTitles = entry.normTitles.join(" ");
+          if (!infoTitleTokens.every((tok) => joinedTitles.includes(tok))) continue;
+          const exactTitle = entry.normTitles.some((t) => t === infoTitleNorm);
+          const artistMatched = Boolean(U?.matchArtistNames && info.artist && entry.artist && U.matchArtistNames(entry.artist, info.artist).matched);
+          const hasCjk = U?.hasCjkScript || ((s) => /[\u3040-\u30ff\u4e00-\u9faf\uac00-\ud7af]/.test(s || ""));
+          const scriptDiff = Boolean(info.artist && entry.artist && hasCjk(info.artist) !== hasCjk(entry.artist));
+          const score = (artistMatched ? 50 : scriptDiff ? 20 : 0) + (exactTitle ? 30 : 10);
+          scored.push({ entry, score });
+        }
+      }
     }
 
     scored.sort((a, b) => b.score - a.score);

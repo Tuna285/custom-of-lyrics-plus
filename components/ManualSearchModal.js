@@ -108,6 +108,51 @@ const ManualSearchModal = (() => {
 
     // --- Provider-specific search routines ---
 
+    function getCleanTitle(title) {
+        if (!title) return "";
+        const U = typeof Utils !== "undefined" ? Utils : (typeof window !== "undefined" ? window.LyricsPlus?.Utils : null);
+        if (U?.removeSongFeat && U?.removeExtraInfo) {
+            return U.removeSongFeat(U.removeExtraInfo(title)) || title;
+        }
+        return title;
+    }
+
+    function isSearchAlignedWithTrack(query, info) {
+        if (!info?.title) return false;
+        const U = typeof Utils !== "undefined" ? Utils : (typeof window !== "undefined" ? window.LyricsPlus?.Utils : null);
+        const norm = U?.normalizeMatchText ? (s) => U.normalizeMatchText(s) : (s) => (s || "").toLowerCase().trim();
+        const normQ = norm(query);
+        const normTitle = norm(getCleanTitle(info.title));
+        return Boolean(normQ && normTitle && (normQ.includes(normTitle) || normTitle.includes(normQ)));
+    }
+
+    function isInitialTrackQuery(query, info) {
+        if (!info?.title) return false;
+        return query.trim().toLowerCase() === `${info.title} ${info.artist || ""}`.trim().toLowerCase();
+    }
+
+    function isCandidateArtistMatch(candArtist, info) {
+        if (!candArtist || !info?.artist) return false;
+        const U = typeof Utils !== "undefined" ? Utils : (typeof window !== "undefined" ? window.LyricsPlus?.Utils : null);
+        if (U?.matchArtistNames) {
+            return U.matchArtistNames(candArtist, info.artist).matched;
+        }
+        const norm = (s) => (s || "").toLowerCase().trim();
+        const cand = ` ${norm(candArtist)} `;
+        return info.artist.split(/[,&]/).some((p) => {
+            const ap = norm(p);
+            return ap.length >= 2 && cand.includes(` ${ap} `);
+        });
+    }
+
+    function rankSearchItemForModal(item, info) {
+        const U = typeof Utils !== "undefined" ? Utils : (typeof window !== "undefined" ? window.LyricsPlus?.Utils : null);
+        if (U?.scoreManualSearchItem && info?.title) {
+            return U.scoreManualSearchItem(item, info);
+        }
+        return { tier: 0, score: 0 };
+    }
+
     async function searchNetEase(query, info) {
         if (!isProviderEnabled("netease")) return [];
         if (typeof ProviderNetease === "undefined" || !ProviderNetease.searchSongs) return [];
@@ -116,11 +161,14 @@ const ManualSearchModal = (() => {
             let songs = await ProviderNetease.searchSongs(query, 8);
             if (!Array.isArray(songs)) songs = [];
 
-            const isInitialQuery = info && query.trim() === `${info.title} ${info.artist}`.trim();
-            if (isInitialQuery && typeof ProviderNetease.scoreCandidate === "function") {
+            const isInitialQuery = isInitialTrackQuery(query, info);
+            const trackAligned = isSearchAlignedWithTrack(query, info);
+            const cleanTitle = info?.title ? getCleanTitle(info.title) : "";
+            const threshold = ProviderNetease.SCORE_THRESHOLD || 0.48;
+            if (trackAligned && typeof ProviderNetease.scoreCandidate === "function") {
                 const bestScore = songs.length ? Math.max(...songs.map(c => ProviderNetease.scoreCandidate(c, info))) : 0;
-                if (bestScore < 0.28 && info.title) {
-                    const titleSongs = await ProviderNetease.searchSongs(info.title, 8);
+                if (isInitialQuery && cleanTitle && bestScore < threshold) {
+                    const titleSongs = await ProviderNetease.searchSongs(cleanTitle, 8);
                     if (Array.isArray(titleSongs) && titleSongs.length) {
                         const existingIds = new Set(songs.map(s => s.id));
                         for (const ts of titleSongs) {
@@ -128,7 +176,7 @@ const ManualSearchModal = (() => {
                         }
                     }
                 }
-                songs = [...songs].sort((a, b) => ProviderNetease.scoreCandidate(b, info) - ProviderNetease.scoreCandidate(a, info));
+                songs = [...songs].sort((a, b) => ProviderNetease.scoreCandidate(b, info) - ProviderNetease.scoreCandidate(a, info)).slice(0, 8);
             }
 
             if (songs.length === 0) return [];
@@ -157,10 +205,30 @@ const ManualSearchModal = (() => {
     async function searchLRCLIB(query, info) {
         if (!isProviderEnabled("lrclib")) return [];
         try {
-            const url = `https://lrclib.net/api/search?q=${encodeURIComponent(query)}`;
-            const res = await fetch(url);
-            if (!res.ok) return [];
-            const list = await res.json();
+            const fetchList = async (url) => {
+                const res = await fetch(url);
+                if (!res.ok) return [];
+                const json = await res.json();
+                return Array.isArray(json) ? json : [];
+            };
+
+            let list = await fetchList(`https://lrclib.net/api/search?q=${encodeURIComponent(query)}`);
+            const cleanTitle = info?.title ? getCleanTitle(info.title) : "";
+            const isInitial = isInitialTrackQuery(query, info);
+
+            // Supplement with track_name search when combined "Title Artist" hits nothing or wrong same-script artists
+            if (isInitial && cleanTitle && (!list.length || !list.some((it) => isCandidateArtistMatch(it?.artistName, info)))) {
+                const extra = await fetchList(`https://lrclib.net/api/search?track_name=${encodeURIComponent(cleanTitle)}`);
+                if (extra.length) {
+                    const seen = new Set(list.map((it) => it?.id));
+                    for (const it of extra) {
+                        if (it && !seen.has(it.id)) {
+                            seen.add(it.id);
+                            list.push(it);
+                        }
+                    }
+                }
+            }
             if (!Array.isArray(list) || list.length === 0) return [];
 
             const hasWordLrc = (item) => Boolean(
@@ -168,7 +236,15 @@ const ManualSearchModal = (() => {
                 item?.lyricsfile ||
                 (typeof item?.syncedLyrics === "string" && /<\d{1,3}:\d{2}(?:[.:]\d+)?>/.test(item.syncedLyrics))
             );
-            const sortedList = [...list].sort((a, b) => Number(hasWordLrc(b)) - Number(hasWordLrc(a)));
+            const trackAligned = isSearchAlignedWithTrack(query, info);
+            const sortedList = [...list].sort((a, b) => {
+                if (trackAligned) {
+                    const ra = rankSearchItemForModal({ title: a.trackName || a.name, artist: a.artistName || "", durationMs: (a.duration || 0) * 1000 }, info);
+                    const rb = rankSearchItemForModal({ title: b.trackName || b.name, artist: b.artistName || "", durationMs: (b.duration || 0) * 1000 }, info);
+                    if (ra.tier !== rb.tier) return ra.tier - rb.tier;
+                }
+                return Number(hasWordLrc(b)) - Number(hasWordLrc(a));
+            });
             return await Promise.all(sortedList.slice(0, 8).map(async (item) => {
                 let hasWord = hasWordLrc(item);
                 let hasSynced = !!item.syncedLyrics;
@@ -213,34 +289,59 @@ const ManualSearchModal = (() => {
         let token = CONFIG.providers?.musixmatch?.token || localStorage.getItem("lyrics-plus:provider:musixmatch:token");
         if (!token) return [];
 
-        const executeSearch = async (tVal) => {
-            const url = `https://apic-appmobile.musixmatch.com/ws/1.1/track.search?format=json&q=${encodeURIComponent(query)}&page_size=8&app_id=mac-ios-v2.0&usertoken=${tVal}`;
+        const executeSearch = async (tVal, qParam) => {
+            const url = `https://apic-appmobile.musixmatch.com/ws/1.1/track.search?format=json&${qParam}&page_size=8&app_id=mac-ios-v2.0&usertoken=${tVal}`;
             if (typeof ProviderMusixmatch?.fetchMxm === "function") {
                 return await ProviderMusixmatch.fetchMxm(url);
             }
             return await Spicetify.CosmosAsync.get(url, null, MXM_HEADERS);
         };
 
+        const runWithRefresh = async (qParam) => {
+            let res = await executeSearch(token, qParam);
+            const statusCode = res?.message?.header?.status_code;
+            if ((statusCode === 401 || statusCode === 402) && typeof ProviderMusixmatch?.refreshMusixmatchToken === "function") {
+                const freshToken = await ProviderMusixmatch.refreshMusixmatchToken();
+                if (freshToken) {
+                    token = freshToken;
+                    res = await executeSearch(token, qParam);
+                }
+            }
+            const list = res?.message?.body?.track_list;
+            return Array.isArray(list) ? list : [];
+        };
+
         try {
-            let res = await executeSearch(token);
-            let statusCode = res?.message?.header?.status_code;
-            if (statusCode === 401 || statusCode === 402) {
-                if (typeof ProviderMusixmatch?.refreshMusixmatchToken === "function") {
-                    const freshToken = await ProviderMusixmatch.refreshMusixmatchToken();
-                    if (freshToken) {
-                        token = freshToken;
-                        res = await executeSearch(token);
+            let trackList = await runWithRefresh(`q=${encodeURIComponent(query)}`);
+            const cleanTitle = info?.title ? getCleanTitle(info.title) : "";
+            const isInitial = isInitialTrackQuery(query, info);
+
+            if (isInitial && cleanTitle && (!trackList.length || !trackList.some((t) => isCandidateArtistMatch(t?.track?.artist_name, info)))) {
+                const extra = await runWithRefresh(`q_track=${encodeURIComponent(cleanTitle)}`);
+                if (extra.length) {
+                    const seen = new Set(trackList.map((t) => t?.track?.track_id));
+                    for (const t of extra) {
+                        const tid = t?.track?.track_id;
+                        if (tid && !seen.has(tid)) {
+                            seen.add(tid);
+                            trackList.push(t);
+                        }
                     }
                 }
             }
 
-            const trackList = res?.message?.body?.track_list;
-            if (!Array.isArray(trackList) || trackList.length === 0) return [];
+            if (trackList.length === 0) return [];
 
-            const sortedTracks = [...trackList].sort(
-                (a, b) => Number(Boolean(b?.track?.has_richsync)) - Number(Boolean(a?.track?.has_richsync))
-            );
-            return sortedTracks.map(t => {
+            const trackAligned = isSearchAlignedWithTrack(query, info);
+            const sortedTracks = [...trackList].sort((a, b) => {
+                if (trackAligned) {
+                    const ra = rankSearchItemForModal({ title: a?.track?.track_name, artist: a?.track?.artist_name, durationMs: (a?.track?.track_length || 0) * 1000 }, info);
+                    const rb = rankSearchItemForModal({ title: b?.track?.track_name, artist: b?.track?.artist_name, durationMs: (b?.track?.track_length || 0) * 1000 }, info);
+                    if (ra.tier !== rb.tier) return ra.tier - rb.tier;
+                }
+                return Number(Boolean(b?.track?.has_richsync)) - Number(Boolean(a?.track?.has_richsync));
+            });
+            return sortedTracks.slice(0, 8).map(t => {
                 const trk = t.track;
                 const hasWord = !!trk.has_richsync;
                 const hasSub = !!(trk.has_subtitles || hasWord);
@@ -441,7 +542,26 @@ const ManualSearchModal = (() => {
                         if (item.isSynced) return 1;
                         return 2;
                     };
-                    combined.sort((a, b) => syncRank(a) - syncRank(b));
+                    const useTrackRelevance = isSearchAlignedWithTrack(cleanQuery, info);
+                    const scoreCache = new Map();
+                    const getRank = (item) => {
+                        if (!useTrackRelevance) return { tier: 0, score: 0 };
+                        if (!scoreCache.has(item)) {
+                            scoreCache.set(item, rankSearchItemForModal(item, info));
+                        }
+                        return scoreCache.get(item);
+                    };
+                    combined.sort((a, b) => {
+                        const aDead = Number(a.hasLyrics === false);
+                        const bDead = Number(b.hasLyrics === false);
+                        if (aDead !== bDead) return aDead - bDead;
+                        const ra = getRank(a);
+                        const rb = getRank(b);
+                        if (ra.tier !== rb.tier) return ra.tier - rb.tier;
+                        const sDiff = syncRank(a) - syncRank(b);
+                        if (sDiff !== 0) return sDiff;
+                        return rb.score - ra.score;
+                    });
 
                     if (isMountedRef.current) {
                         setResults(combined);

@@ -37,6 +37,17 @@ const ProviderLRCRed = (() => {
     );
   }
 
+  function matchesArtist(candArtist, info) {
+    if (!candArtist || !info) return false;
+    const U = typeof Utils !== "undefined" ? Utils : (typeof window !== "undefined" ? window.LyricsPlus?.Utils : null);
+    if (U?.matchArtistNames && U.matchArtistNames(candArtist, info.artist || "").matched) {
+      return true;
+    }
+    const artists = [...(info.artists || []), info.artist].map(normalize).filter(Boolean);
+    const normCand = ` ${normalize(candArtist)} `;
+    return artists.some((artist) => artist && normCand.includes(` ${artist} `));
+  }
+
   async function findTrack(info) {
     if (/^[A-Z]{2}[A-Z0-9]{3}\d{7}$/i.test(info.isrc || "")) {
       const response = await request(`/s/${info.isrc.toUpperCase()}.json`);
@@ -44,12 +55,10 @@ const ProviderLRCRed = (() => {
     }
     const duration = info.duration / 1000;
     const title = normalizeTitle(info.title);
-    const artists = [...(info.artists || []), info.artist].map(normalize).filter(Boolean);
     const sortMatches = (list) =>
       list.sort(
         (a, b) =>
-          Number(artists.some((artist) => ` ${normalize(b.artist)} `.includes(` ${artist} `))) -
-            Number(artists.some((artist) => ` ${normalize(a.artist)} `.includes(` ${artist} `))) ||
+          Number(matchesArtist(b.artist, info)) - Number(matchesArtist(a.artist, info)) ||
           Number(normalize(b.title) === normalize(info.title)) - Number(normalize(a.title) === normalize(info.title)) ||
           Number(normalize(b.album) === normalize(info.album)) - Number(normalize(a.album) === normalize(info.album)) ||
           Math.abs(a.duration - duration) - Math.abs(b.duration - duration),
@@ -60,7 +69,7 @@ const ProviderLRCRed = (() => {
     const matches = (search?.hits || []).filter(
       (track) =>
         normalizeTitle(track.title) === title &&
-        artists.some((artist) => ` ${normalize(track.artist)} `.includes(` ${artist} `)) &&
+        matchesArtist(track.artist, info) &&
         (!duration || Math.abs(track.duration - duration) <= 5),
     );
     if (matches.length) {
@@ -68,13 +77,20 @@ const ProviderLRCRed = (() => {
       return matches[0];
     }
 
-    // Fallback when Romanized/CJK artist names differ (e.g., "sakanaction" vs "サカナクション")
+    // Fallback when Romanized/Kana/CJK artist names differ (e.g., "Tota" vs "とた" or "sakanaction" vs "サカナクション")
     if (duration > 0) {
       const titleRes = await request(`/search.json?q=${encodeURIComponent(info.title)}`);
       const titleSearch = titleRes && (await titleRes.json());
-      const strictMatches = (titleSearch?.hits || []).filter(
-        (track) => normalizeTitle(track.title) === title && Math.abs(track.duration - duration) <= 2.5,
-      );
+      const U = typeof Utils !== "undefined" ? Utils : (typeof window !== "undefined" ? window.LyricsPlus?.Utils : null);
+      const hasCjk = U?.hasCjkScript || ((s) => /[\u3040-\u30ff\u4e00-\u9faf\uac00-\ud7af]/.test(s || ""));
+      const strictMatches = (titleSearch?.hits || []).filter((track) => {
+        if (normalizeTitle(track.title) !== title) return false;
+        if (matchesArtist(track.artist, info)) {
+          return Math.abs(track.duration - duration) <= 5;
+        }
+        const scriptDiff = Boolean(info.artist && track.artist && hasCjk(info.artist) !== hasCjk(track.artist));
+        return scriptDiff && Math.abs(track.duration - duration) <= 2.0;
+      });
       if (strictMatches.length) {
         sortMatches(strictMatches);
         return strictMatches[0];
@@ -90,33 +106,48 @@ const ProviderLRCRed = (() => {
 
     const results = [];
     const seenIsrc = new Set();
+    const initialQuery = info ? `${info.title || ""} ${info.artist || ""}`.trim().toLowerCase() : "";
+    const isInitialQuery = Boolean(info && (!initialQuery || cleanQ.toLowerCase() === initialQuery));
 
     // Prepend exact ISRC hit on initial search when available
-    if (info && /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/i.test(info.isrc || "")) {
-      const initialQuery = `${info.title || ""} ${info.artist || ""}`.trim().toLowerCase();
-      if (!initialQuery || cleanQ.toLowerCase() === initialQuery) {
-        try {
-          const isrcRes = await request(`/s/${info.isrc.toUpperCase()}.json`);
-          const isrcTrack = isrcRes && (await isrcRes.json());
-          if (isrcTrack?.isrc) {
-            seenIsrc.add(isrcTrack.isrc);
-            results.push(isrcTrack);
-          }
-        } catch (_) {}
-      }
+    if (info && /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/i.test(info.isrc || "") && isInitialQuery) {
+      try {
+        const isrcRes = await request(`/s/${info.isrc.toUpperCase()}.json`);
+        const isrcTrack = isrcRes && (await isrcRes.json());
+        if (isrcTrack?.isrc) {
+          seenIsrc.add(isrcTrack.isrc);
+          results.push(isrcTrack);
+        }
+      } catch (_) {}
     }
 
-    try {
-      const response = await request(`/search.json?q=${encodeURIComponent(cleanQ)}`);
-      const search = response && (await response.json());
-      const hits = Array.isArray(search?.hits) ? search.hits : [];
-      for (const hit of hits) {
-        if (!hit?.isrc || seenIsrc.has(hit.isrc)) continue;
-        seenIsrc.add(hit.isrc);
-        results.push(hit);
-        if (results.length >= limit) break;
+    const appendHits = async (qStr) => {
+      try {
+        const response = await request(`/search.json?q=${encodeURIComponent(qStr)}`);
+        const search = response && (await response.json());
+        const hits = Array.isArray(search?.hits) ? search.hits : [];
+        for (const hit of hits) {
+          if (!hit?.isrc || seenIsrc.has(hit.isrc)) continue;
+          seenIsrc.add(hit.isrc);
+          results.push(hit);
+        }
+      } catch (_) {}
+    };
+
+    await appendHits(cleanQ);
+
+    // If initial "Title Artist" search found no matching artist (e.g. "Spiral Tota" vs "とた"), try clean title
+    if (isInitialQuery && info?.title) {
+      const hasArtistHit = results.some((h) => matchesArtist(h.artist, info));
+      if (!hasArtistHit) {
+        const U = typeof Utils !== "undefined" ? Utils : (typeof window !== "undefined" ? window.LyricsPlus?.Utils : null);
+        const cleanTitle = U?.removeSongFeat && U?.removeExtraInfo ? U.removeSongFeat(U.removeExtraInfo(info.title)) : info.title;
+        if (cleanTitle && cleanTitle.toLowerCase() !== cleanQ.toLowerCase()) {
+          await appendHits(cleanTitle);
+          results.sort((a, b) => Number(matchesArtist(b.artist, info)) - Number(matchesArtist(a.artist, info)));
+        }
       }
-    } catch (_) {}
+    }
 
     return results.slice(0, limit);
   }

@@ -269,8 +269,8 @@ const LyricsFetcher = {
 
             let data;
             try {
-                // Timeout per provider (5s) to prevent slow providers from blocking
-                const PROVIDER_TIMEOUT = 5000;
+                // Timeout per provider (give AMLL 12s on cold index.jsonl load, 5s for others)
+                const PROVIDER_TIMEOUT = id === "amll" ? 12000 : 5000;
                 data = await Promise.race([
                     Providers[id](trackInfo),
                     new Promise((_, reject) => 

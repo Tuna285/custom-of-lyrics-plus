@@ -197,12 +197,50 @@ const ProviderMusixmatch = (() => {
 		}
 
 		const meta = body?.["matcher.track.get"]?.message?.body;
-		const matchedDuration = meta?.track?.track_length;
-		if (durr > 0 && matchedDuration > 0 && Math.abs(matchedDuration - durr) > 25) {
+		const mxmTrack = meta?.track;
+		const matchedDuration = mxmTrack?.track_length;
+		const spotifyIdMatch = info.uri?.match?.(/^spotify:track:([^:]+)$/);
+		const isExactSpotifyId = Boolean(
+			mxmTrack?.track_spotify_id &&
+			(mxmTrack.track_spotify_id === info.uri || (spotifyIdMatch && mxmTrack.track_spotify_id === spotifyIdMatch[1]))
+		);
+		const durLimit = isExactSpotifyId ? 25 : 20;
+		const durDiff = durr > 0 && matchedDuration > 0 ? Math.abs(matchedDuration - durr) : 0;
+
+		if (durr > 0 && matchedDuration > 0 && durDiff > durLimit) {
 			return {
 				error: `Musixmatch duration mismatch (${matchedDuration}s vs ${Math.round(durr)}s)`,
 				uri: info.uri,
 			};
+		}
+
+		if (!isExactSpotifyId && mxmTrack) {
+			const U = typeof Utils !== "undefined" ? Utils : (typeof window !== "undefined" ? window.LyricsPlus?.Utils : null);
+			const candTitle = mxmTrack.track_name || "";
+			const candArtist = mxmTrack.artist_name || "";
+			if (U?.levenshteinSimilarity && U?.matchArtistNames) {
+				const strip = (s) => (U.removeSongFeat && U.removeExtraInfo ? U.removeSongFeat(U.removeExtraInfo(s || "")) : (s || ""));
+				const titleSim = Math.max(
+					U.levenshteinSimilarity(candTitle, info.title || ""),
+					U.levenshteinSimilarity(strip(candTitle), strip(info.title || ""))
+				);
+				const am = U.matchArtistNames(candArtist, info.artist || "");
+				const titleScriptDiff = U.hasCjkScript(info.title) !== U.hasCjkScript(candTitle);
+				const strictDurOk = durr > 0 && matchedDuration > 0 && durDiff <= 3;
+
+				if (candTitle && titleSim < 0.45 && !(am.matched && titleScriptDiff && strictDurOk)) {
+					return {
+						error: `Musixmatch title mismatch (${candTitle} vs ${info.title})`,
+						uri: info.uri,
+					};
+				}
+				if (info.artist && candArtist && !am.matched && !(am.scriptMismatch && titleSim >= 0.85 && strictDurOk)) {
+					return {
+						error: `Musixmatch artist mismatch (${candArtist} vs ${info.artist})`,
+						uri: info.uri,
+					};
+				}
+			}
 		}
 
 		const translationStatus = findTranslationStatus(body);

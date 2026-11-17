@@ -36,6 +36,10 @@ const ProviderLRCLIB = (() => {
 	}
 
 	function artistMatches(candArtistRaw, info) {
+		const U = typeof Utils !== "undefined" ? Utils : (typeof window !== "undefined" ? window.LyricsPlus?.Utils : null);
+		if (U?.matchArtistNames && U.matchArtistNames(candArtistRaw || "", info.artist || "").matched) {
+			return true;
+		}
 		const candNorm = normalizeText(candArtistRaw);
 		if (!candNorm) return false;
 		const infoArtists = [
@@ -80,10 +84,10 @@ const ProviderLRCLIB = (() => {
 			if (strictTrackOnly) {
 				// Track-only search exists for Romanized/CJK artist mismatch: reject unrelated same-script artists
 				if (titleSim < 0.85) continue;
-				if (!artistOk && !(scriptMismatch && delta < 3 && titleSim >= 0.9)) continue;
+				if (!artistOk && !(scriptMismatch && delta < 2 && titleSim >= 0.9)) continue;
 			} else {
 				if (titleSim < 0.68) continue;
-				if (!artistOk && !(scriptMismatch && titleSim >= 0.85 && delta < 5)) continue;
+				if (!artistOk && !(scriptMismatch && titleSim >= 0.85 && delta < 3)) continue;
 			}
 
 			const wordBonus = (item.hasWordSync || item.lyricsfile) && (item.syncedLyrics || item.lyricsfile) && delta < 5 ? 1 : 0;
