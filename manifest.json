@@ -52,7 +52,9 @@
     "components/ManualSearchModal.js",
     "components/VideoSettingsModal.js",
     "components/LyricsEditorModal.js",
-    "components/VideoBackground.js"
+    "components/VideoBackground.js",
+    "components/KawarpBackground.js",
+    "components/ArtworkPanel.js"
   ],
   "authors": [
     {

@@ -162,6 +162,7 @@ class LyricsContainer extends react.Component {
 			versionIndex2: 0,
 			isFullscreen: false,
 			isFADMode: false,
+			splitEligible: false,
 			isCached: false,
 			language: null,
 			error: null,
@@ -1518,8 +1519,21 @@ class LyricsContainer extends react.Component {
 
 			this.setState({
 				isFullscreen: isEnabled,
+			}, () => {
+				requestAnimationFrame(() => this._updateSplitLayoutState());
 			});
 		};
+		this._onLayoutResize = () => this._updateSplitLayoutState();
+		if (typeof ResizeObserver === "function") {
+			this._layoutResizeObserver = new ResizeObserver(this._onLayoutResize);
+			const topContainer = document.querySelector(".Root__top-container");
+			if (topContainer) this._layoutResizeObserver.observe(topContainer);
+			const rightSidebar = document.querySelector(".Root__right-sidebar");
+			if (rightSidebar) this._layoutResizeObserver.observe(rightSidebar);
+		}
+		window.addEventListener("resize", this._onLayoutResize);
+		requestAnimationFrame(() => this._updateSplitLayoutState());
+
 		this.mousetrap.reset();
 		this.mousetrap.bind(CONFIG.visual["fullscreen-key"], this.toggleFullscreen);
 		window.addEventListener("fad-request", lyricContainerUpdate);
@@ -1540,12 +1554,46 @@ class LyricsContainer extends react.Component {
 		}, 3000);
 	}
 
+	_isRightSidebarExpanded() {
+		if (this.state.isFullscreen || this.state.isFADMode) return false;
+		const selectors = [
+			".Root__right-sidebar aside",
+			".Root__right-sidebar",
+			"[data-testid='right-sidebar']",
+		];
+		for (const sel of selectors) {
+			const el = document.querySelector(sel);
+			if (!el) continue;
+			const rect = el.getBoundingClientRect();
+			if (rect.width > 50 && rect.height > 50) return true;
+		}
+		return false;
+	}
+
+	_updateSplitLayoutState() {
+		const container = this.containerRef?.current;
+		const width = container?.clientWidth || window.innerWidth || 0;
+		const eligible = Boolean(
+			CONFIG.visual["split-artwork-layout"] &&
+				!this.state.isFADMode &&
+				!this._isRightSidebarExpanded() &&
+				width >= 820
+		);
+		if (eligible !== this.state.splitEligible) {
+			this.setState({ splitEligible: eligible });
+		}
+	}
+
 	componentWillUnmount() {
 		if (this.pretranslateInterval) {
 			clearInterval(this.pretranslateInterval);
 		}
 		if (this._pretranslateChipTimeout) {
 			clearTimeout(this._pretranslateChipTimeout);
+		}
+		this._layoutResizeObserver?.disconnect();
+		if (this._onLayoutResize) {
+			window.removeEventListener("resize", this._onLayoutResize);
 		}
 		window.lyricContainer = null;
 		Utils.removeQueueListener(this.onQueueChange);
@@ -1587,6 +1635,7 @@ class LyricsContainer extends react.Component {
 
 		this.mousetrap.reset();
 		this.mousetrap.bind(CONFIG.visual["fullscreen-key"], this.toggleFullscreen);
+		this._updateSplitLayoutState();
 	}
 
 	render() {
@@ -1637,17 +1686,33 @@ class LyricsContainer extends react.Component {
 		const fadLyricsContainer = document.getElementById("fad-lyrics-plus-container");
 		this.state.isFADMode = !!fadLyricsContainer;
 
-		const isTransparentBg = CONFIG.visual["transparent-background"] || (CONFIG.visual["video-background"] && !!this.state.videoBackground?.video_id);
+		const isVideoBgActive = Boolean(CONFIG.visual["video-background"] && window.VideoBackground && this.state.videoBackground?.video_id);
+		const coverImageUrl =
+			Spicetify.Player?.data?.item?.metadata?.image_xlarge_url ||
+			Spicetify.Player?.data?.item?.metadata?.image_large_url ||
+			this.currentTrackInfo?.image ||
+			Spicetify.Player?.data?.item?.metadata?.image_url ||
+			"";
+		const isKawarpActive = Boolean(
+			CONFIG.visual["kawarp-background"] &&
+			!CONFIG.visual["transparent-background"] &&
+			!fadLyricsContainer &&
+			!isVideoBgActive &&
+			coverImageUrl &&
+			typeof window.KawarpBackground === "function"
+		);
+
+		const isTransparentBg = CONFIG.visual["transparent-background"] || isVideoBgActive || isKawarpActive;
 		if (this.state.isFADMode) {
 			// Text colors will be set by FAD extension
 			this.styleVariables = {};
 		} else if (isTransparentBg) {
 			this.styleVariables = {
 				"--lyrics-color-active": "white",
-				"--lyrics-color-inactive": "rgba(255, 255, 255, 0.45)",
+				"--lyrics-color-inactive": isKawarpActive ? "rgba(255, 255, 255, 0.5)" : "rgba(255, 255, 255, 0.45)",
 				"--lyrics-color-background": "transparent",
-				"--lyrics-highlight-background": "rgba(255, 255, 255, 0.1)",
-				"--lyrics-background-noise": "none",
+				"--lyrics-highlight-background": "rgba(255, 255, 255, 0.12)",
+				"--lyrics-background-noise": CONFIG.visual.noise && isKawarpActive ? "var(--background-noise)" : "none",
 			};
 		} else if (CONFIG.visual.colorful) {
 			this.styleVariables = {
@@ -1786,21 +1851,41 @@ class LyricsContainer extends react.Component {
 			(this.state.reasoningStreams?.phonetic && this.state.reasoningStreams.phonetic.length > 0)
 		);
 
+		const isSplitLayout = Boolean(
+			this.state.splitEligible &&
+			CONFIG.visual["split-artwork-layout"] &&
+			!this.state.isFADMode &&
+			!(mode === GENIUS && CONFIG.visual["dual-genius"]) &&
+			typeof window.ArtworkPanel === "function"
+		);
+
 		const out = react.createElement(
 			"div",
 			{
 				className: `lyrics-lyricsContainer-LyricsContainer${CONFIG.visual["fade-blur"] ? " blur-enabled" : ""}${
 					fadLyricsContainer ? " fad-enabled" : ""
-				}${this.state.videoBackground?.video_id ? " video-bg-active" : ""}`,
+				}${isVideoBgActive ? " video-bg-active" : ""}${isKawarpActive ? " kawarp-bg-active" : ""}${
+					isSplitLayout ? " is-split-layout" : ""
+				}`,
 				style: this.styleVariables,
 				ref: (el) => {
 					if (!el) return;
+					if (this.containerRef.current !== el) {
+						this.containerRef.current = el;
+						this._layoutResizeObserver?.observe?.(el);
+						requestAnimationFrame(() => this._updateSplitLayoutState());
+					}
 					el.onmousewheel = this.onFontSizeChange;
 				},
 			},
 			react.createElement("div", {
 				className: "lyrics-lyricsContainer-LyricsBackground",
 			}),
+			typeof window.KawarpBackground === "function" &&
+				react.createElement(window.KawarpBackground, {
+					imageUrl: coverImageUrl,
+					active: isKawarpActive,
+				}),
 			CONFIG.visual["video-background"] &&
 				window.VideoBackground &&
 				react.createElement(window.VideoBackground, {
@@ -1816,6 +1901,11 @@ class LyricsContainer extends react.Component {
 						!!document.fullscreenElement
 					),
 					videoInfo: this.state.videoBackground,
+				}),
+			isSplitLayout &&
+				react.createElement(window.ArtworkPanel, {
+					trackInfo: this.currentTrackInfo,
+					isFullscreen: this.state.isFullscreen,
 				}),
 			react.createElement(window.TranslationStatusOverlay, {
 				isVisible: translationIndicatorVisible,

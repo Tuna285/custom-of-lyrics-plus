@@ -830,6 +830,7 @@ const ConfigHelper = () => {
 		{ desc: getText("settings.fontSize.label"), info: getText("settings.fontSize.desc"), key: "font-size", type: ConfigAdjust, min: fontSizeLimit.min, max: fontSizeLimit.max, step: fontSizeLimit.step },
 		{ desc: getText("settings.fontFamily.label"), info: getText("settings.fontFamily.desc"), key: "font-family", type: ConfigComboBox, placeholder: getText("settings.fontFamily.placeholder") || "Default (Spotify)", options: FONT_PRESETS },
 		{ desc: getText("settings.alignment.label"), key: "alignment", type: ConfigSelection, options: { left: getText("settings.alignment.options.left"), center: getText("settings.alignment.options.center"), right: getText("settings.alignment.options.right") } },
+		{ desc: getText("settings.splitArtworkLayout.label", {}, "Bố cục 2 cột (Artwork trái – Lyric phải)"), info: getText("settings.splitArtworkLayout.desc", {}, "Hiển thị ảnh bìa, tên bài hát và điều khiển phát nhạc ở cột trái khi tắt Right Sidebar / đủ rộng hoặc toàn màn hình."), key: "split-artwork-layout", type: ConfigSlider },
 		{ desc: getText("settings.fullscreenKey.label"), key: "fullscreen-key", type: ConfigHotkey },
 	];
 
@@ -949,6 +950,7 @@ const ConfigHelper = () => {
 			break;
 		case "background":
 			const bgSettings = [
+				{ desc: getText("settings.kawarpBackground.label", {}, "Nền Kawarp động (Artwork Blur)"), key: "kawarp-background", type: ConfigSlider, info: getText("settings.kawarpBackground.desc", {}, "Hiển thị nền lỏng WebGL2 trích xuất từ ảnh bìa (tự nhường cho Video nền khi Video bật).") },
 				{ desc: getText("settings.videoBackground.label"), key: "video-background", type: ConfigSlider, info: getText("settings.videoBackground.desc") },
 				{ desc: getText("settings.videoBackgroundScale.label"), key: "video-background-scale", type: ConfigAdjust, min: 1, max: 2, step: 0.1, defaultValue: 1.1 },
 				{ desc: getText("settings.videoBackgroundDim.label"), key: "video-background-dim", type: ConfigAdjust, min: 0, max: 100, step: 10, defaultValue: 50 },

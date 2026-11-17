@@ -351,7 +351,11 @@ const TranslationMenu = react.memo(({ friendlyLanguage, hasTranslation }) => {
 					TrackSettings.setPronoun(currentUri, value);
 				}
 			} else {
+				if (typeof ConfigUtils !== "undefined" && ConfigUtils.setPersisted) {
+				ConfigUtils.setPersisted(`${APP_NAME}:visual:${name}`, value);
+			} else {
 				localStorage.setItem(`${APP_NAME}:visual:${name}`, value);
+			}
 			}
 
 			// Force re-detection of language when language override changes
@@ -419,6 +423,8 @@ const AdjustmentsMenu = react.memo(({ mode }) => {
 		// General Display
 		{ desc: getText("contextMenu.fontSize"), key: "font-size", type: ConfigAdjust, min: fontSizeLimit.min, max: fontSizeLimit.max, step: fontSizeLimit.step },
 		{ desc: getText("contextMenu.lyricPos"), key: "lyric-position", type: ConfigRange, min: 0, max: 100, step: 5 },
+		{ desc: getText("settings.splitArtworkLayout.label", {}, "Bố cục Artwork trái – Lyric phải"), key: "split-artwork-layout", type: ConfigSlider },
+		{ desc: getText("settings.kawarpBackground.label", {}, "Nền Kawarp động (Artwork Blur)"), key: "kawarp-background", type: ConfigSlider },
 
 		// Playback & Features
 		{ desc: getText("contextMenu.trackDelay"), key: "delay", type: ConfigAdjust, min: Number.NEGATIVE_INFINITY, max: Number.POSITIVE_INFINITY, step: 250, when: () => mode === SYNCED || mode === KARAOKE },
@@ -436,7 +442,11 @@ const AdjustmentsMenu = react.memo(({ mode }) => {
 				Spicetify.Config.visual = Spicetify.Config.visual || {};
 				Spicetify.Config.visual[name] = value;
 			} catch { }
-			localStorage.setItem(`${APP_NAME}:visual:${name}`, value);
+			if (typeof ConfigUtils !== "undefined" && ConfigUtils.setPersisted) {
+				ConfigUtils.setPersisted(`${APP_NAME}:visual:${name}`, value);
+			} else {
+				localStorage.setItem(`${APP_NAME}:visual:${name}`, value);
+			}
 			// Persist per-track delay in UnifiedDB (user_tracks)
 			if (name === "delay") {
 				const uri = Spicetify?.Player?.data?.item?.uri;
