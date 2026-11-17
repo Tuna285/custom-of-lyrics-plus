@@ -1727,7 +1727,7 @@ class LyricsContainer extends react.Component {
 			!fadLyricsContainer &&
 			!isVideoBgActive &&
 			coverImageUrl &&
-			typeof window.KawarpBackground === "function"
+			window.KawarpBackground
 		);
 
 		const isTransparentBg = CONFIG.visual["transparent-background"] || isVideoBgActive || isKawarpActive;
@@ -1884,7 +1884,7 @@ class LyricsContainer extends react.Component {
 			(splitSetting === "always" || (splitSetting !== "off" && splitSetting !== false && this.state.splitEligible)) &&
 			!this.state.isFADMode &&
 			!(mode === GENIUS && CONFIG.visual["dual-genius"]) &&
-			typeof window.ArtworkPanel === "function"
+			window.ArtworkPanel
 		);
 
 		const out = react.createElement(
@@ -1909,7 +1909,7 @@ class LyricsContainer extends react.Component {
 			react.createElement("div", {
 				className: "lyrics-lyricsContainer-LyricsBackground",
 			}),
-			typeof window.KawarpBackground === "function" &&
+			window.KawarpBackground &&
 				react.createElement(window.KawarpBackground, {
 					imageUrl: coverImageUrl,
 					active: isKawarpActive,
