@@ -423,7 +423,16 @@ const AdjustmentsMenu = react.memo(({ mode }) => {
 		// General Display
 		{ desc: getText("contextMenu.fontSize"), key: "font-size", type: ConfigAdjust, min: fontSizeLimit.min, max: fontSizeLimit.max, step: fontSizeLimit.step },
 		{ desc: getText("contextMenu.lyricPos"), key: "lyric-position", type: ConfigRange, min: 0, max: 100, step: 5 },
-		{ desc: getText("settings.splitArtworkLayout.label", {}, "Bố cục Artwork trái – Lyric phải"), key: "split-artwork-layout", type: ConfigSlider },
+		{
+			desc: getText("settings.splitArtworkLayout.label", {}, "Bố cục Artwork trái – Lyric phải"),
+			key: "split-artwork-layout",
+			type: ConfigSelection,
+			options: {
+				auto: getText("settings.splitArtworkLayout.options.auto", {}, "Tự động (tắt Right Sidebar)"),
+				always: getText("settings.splitArtworkLayout.options.always", {}, "Luôn bật (Ép hiển thị)"),
+				off: getText("settings.splitArtworkLayout.options.off", {}, "Tắt (1 cột)"),
+			},
+		},
 		{ desc: getText("settings.kawarpBackground.label", {}, "Nền Kawarp động (Artwork Blur)"), key: "kawarp-background", type: ConfigSlider },
 
 		// Playback & Features

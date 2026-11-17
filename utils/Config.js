@@ -232,7 +232,12 @@ const CONFIG = {
         "unsynced-auto-scroll": ConfigUtils.getPersisted("lyrics-plus:visual:unsynced-auto-scroll") !== "false",
         "fullscreen-key": ConfigUtils.getPersisted("lyrics-plus:visual:fullscreen-key") || "f12",
         "synced-compact": ConfigUtils.getPersisted("lyrics-plus:visual:synced-compact") !== "false",
-        "split-artwork-layout": ConfigUtils.getPersisted("lyrics-plus:visual:split-artwork-layout") !== "false",
+        "split-artwork-layout": (() => {
+            const raw = ConfigUtils.getPersisted("lyrics-plus:visual:split-artwork-layout");
+            if (raw === "always" || raw === "off" || raw === "auto") return raw;
+            if (raw === "false") return "off";
+            return "auto";
+        })(),
         "dual-genius": ConfigUtils.getPersisted("lyrics-plus:visual:dual-genius") === "true",
         "smart-pre-load": ConfigUtils.getPersisted("lyrics-plus:visual:smart-pre-load") !== "false",
         "smart-pre-load-time": ConfigUtils.getPersisted("lyrics-plus:visual:smart-pre-load-time") || "30",

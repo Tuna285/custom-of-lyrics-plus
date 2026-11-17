@@ -3355,6 +3355,7 @@ input[type="range"].lp-range::-moz-range-track {
 
 /* ==== Split Layout: Artwork Left + Lyrics Right ==== */
 .lyrics-lyricsContainer-LyricsContainer.is-split-layout {
+  display: grid;
   grid-template-columns: minmax(300px, 41%) minmax(0, 1fr);
   grid-template-rows: 1fr;
 }
@@ -3363,9 +3364,15 @@ input[type="range"].lp-range::-moz-range-track {
 .lyrics-lyricsContainer-LyricsContainer.is-split-layout > .lyrics-lyricsContainer-UnsyncedLyricsPage,
 .lyrics-lyricsContainer-LyricsContainer.is-split-layout > .lyrics-lyricsContainer-LyricsUnavailablePage,
 .lyrics-lyricsContainer-LyricsContainer.is-split-layout > .lyrics-lyricsContainer-Loading {
+  grid-area: 1 / 2 / 2 / 3;
   grid-column: 2;
   grid-row: 1;
   min-width: 0;
+}
+
+.lyrics-config-button.is-active {
+  background: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
 }
 
 .lyrics-lyricsContainer-LyricsContainer.is-split-layout .lyrics-lyricsContainer-LyricsLine,

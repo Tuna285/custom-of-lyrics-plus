@@ -163,7 +163,8 @@ class LyricsContainer extends react.Component {
 			isFullscreen: false,
 			isFADMode: false,
 			splitEligible: Boolean(
-				CONFIG.visual["split-artwork-layout"] &&
+				CONFIG.visual["split-artwork-layout"] !== "off" &&
+				CONFIG.visual["split-artwork-layout"] !== false &&
 				typeof document !== "undefined" &&
 				!document.getElementById("fad-lyrics-plus-container") &&
 				(typeof window !== "undefined" ? window.innerWidth >= 820 : false)
@@ -1542,7 +1543,7 @@ class LyricsContainer extends react.Component {
 				this._layoutMutationObserver = new MutationObserver(this._onLayoutResize);
 				this._layoutMutationObserver.observe(topContainer, {
 					attributes: true,
-					attributeFilter: ["style", "class"],
+					attributeFilter: ["style", "class", "data-right-sidebar-hidden"],
 				});
 			}
 		}
@@ -1572,31 +1573,38 @@ class LyricsContainer extends react.Component {
 	_isRightSidebarExpanded() {
 		if (this.state.isFullscreen || this.state.isFADMode) return false;
 		const topEl = document.querySelector(".Root__top-container");
-		if (topEl) {
-			const rsVar = parseFloat(getComputedStyle(topEl).getPropertyValue("--right-sidebar-width"));
-			if (Number.isFinite(rsVar)) {
-				return rsVar >= 180;
-			}
+		if (topEl?.getAttribute("data-right-sidebar-hidden") === "true") {
+			return false;
 		}
-		const el = document.querySelector(".Root__right-sidebar");
-		if (!el) return false;
-		const cs = getComputedStyle(el);
+		const rightEl = document.querySelector(".Root__right-sidebar");
+		if (!rightEl) return false;
+		const cs = getComputedStyle(rightEl);
 		if (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity || "1") < 0.05) {
 			return false;
 		}
-		const rect = el.getBoundingClientRect();
+		const rect = rightEl.getBoundingClientRect();
 		const vw = window.innerWidth || document.documentElement.clientWidth || 1920;
-		return rect.width >= 200 && rect.height >= 200 && rect.left < vw - 120 && rect.right > 60;
+		if (rect.width < 180 || rect.height < 180 || rect.left >= vw - 100 || rect.right <= 60) {
+			return false;
+		}
+		if (topEl) {
+			const rsVar = parseFloat(getComputedStyle(topEl).getPropertyValue("--right-sidebar-width"));
+			if (Number.isFinite(rsVar) && rsVar <= 80) return false;
+		}
+		return true;
 	}
 
 	_updateSplitLayoutState() {
 		const container = this.containerRef?.current;
 		const width = container?.clientWidth || window.innerWidth || 0;
+		const splitSetting = CONFIG.visual["split-artwork-layout"];
 		const eligible = Boolean(
-			CONFIG.visual["split-artwork-layout"] &&
-				!this.state.isFADMode &&
-				!this._isRightSidebarExpanded() &&
-				width >= 820
+			!this.state.isFADMode &&
+				(splitSetting === "always" ||
+					(splitSetting !== "off" &&
+						splitSetting !== false &&
+						!this._isRightSidebarExpanded() &&
+						width >= 820))
 		);
 		if (eligible !== this.state.splitEligible) {
 			this.setState({ splitEligible: eligible });
@@ -1871,9 +1879,9 @@ class LyricsContainer extends react.Component {
 			(this.state.reasoningStreams?.phonetic && this.state.reasoningStreams.phonetic.length > 0)
 		);
 
+		const splitSetting = CONFIG.visual["split-artwork-layout"];
 		const isSplitLayout = Boolean(
-			this.state.splitEligible &&
-			CONFIG.visual["split-artwork-layout"] &&
+			(splitSetting === "always" || (splitSetting !== "off" && splitSetting !== false && this.state.splitEligible)) &&
 			!this.state.isFADMode &&
 			!(mode === GENIUS && CONFIG.visual["dual-genius"]) &&
 			typeof window.ArtworkPanel === "function"
@@ -1953,6 +1961,55 @@ class LyricsContainer extends react.Component {
 						musixmatchSelectedLanguage: this.state.musixmatchTranslationLanguage || CONFIG.visual["musixmatch-translation-language"],
 					}),
 				react.createElement(AdjustmentsMenu, { mode, hasPerformer }),
+				// 2b. Quick 1-click Split Artwork toggle (Force / Auto / Off)
+				react.createElement(
+					Spicetify.ReactComponent.TooltipWrapper,
+					{
+						label: splitSetting === "always"
+							? "Bố cục 2 cột: Luôn bật (Ép) — Bấm để tắt"
+							: splitSetting === "off"
+								? "Bố cục 2 cột: Đang tắt — Bấm để tự động"
+								: isSplitLayout
+									? "Bố cục 2 cột: Tự động (Đang bật) — Bấm để tắt"
+									: "Bố cục 2 cột: Tự động (Đang ẩn) — Bấm để ép bật",
+					},
+					react.createElement(
+						"button",
+						{
+							className: `lyrics-config-button${isSplitLayout ? " is-active" : ""}`,
+							onClick: () => {
+								const cur = CONFIG.visual["split-artwork-layout"];
+								const nextVal = cur === "always"
+									? "off"
+									: cur === "off"
+										? "auto"
+										: (isSplitLayout ? "off" : "always");
+								CONFIG.visual["split-artwork-layout"] = nextVal;
+								if (typeof ConfigUtils !== "undefined" && ConfigUtils.setPersisted) {
+									ConfigUtils.setPersisted(`${APP_NAME}:visual:split-artwork-layout`, nextVal);
+								} else {
+									localStorage.setItem(`${APP_NAME}:visual:split-artwork-layout`, nextVal);
+								}
+								const labelMap = {
+									always: "Bố cục 2 cột: Luôn bật (Ép hiển thị)",
+									auto: "Bố cục 2 cột: Tự động",
+									off: "Bố cục 2 cột: Đã tắt",
+								};
+								Spicetify.showNotification(labelMap[nextVal], false, 2000);
+								lyricContainerUpdate?.();
+							},
+						},
+						react.createElement("svg", {
+							width: 16,
+							height: 16,
+							viewBox: "0 0 16 16",
+							fill: "currentColor",
+							dangerouslySetInnerHTML: {
+								__html: '<path d="M0 3a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2V3zm5-1v12h9a1 1 0 0 0 1-1V3a1 1 0 0 0-1-1H5zM4 2H2a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h2V2z"/>',
+							},
+						})
+					)
+				),
 				// 3. Manual Lyrics Search button (All Providers)
 				react.createElement(
 					Spicetify.ReactComponent.TooltipWrapper,

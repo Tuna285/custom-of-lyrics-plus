@@ -830,7 +830,17 @@ const ConfigHelper = () => {
 		{ desc: getText("settings.fontSize.label"), info: getText("settings.fontSize.desc"), key: "font-size", type: ConfigAdjust, min: fontSizeLimit.min, max: fontSizeLimit.max, step: fontSizeLimit.step },
 		{ desc: getText("settings.fontFamily.label"), info: getText("settings.fontFamily.desc"), key: "font-family", type: ConfigComboBox, placeholder: getText("settings.fontFamily.placeholder") || "Default (Spotify)", options: FONT_PRESETS },
 		{ desc: getText("settings.alignment.label"), key: "alignment", type: ConfigSelection, options: { left: getText("settings.alignment.options.left"), center: getText("settings.alignment.options.center"), right: getText("settings.alignment.options.right") } },
-		{ desc: getText("settings.splitArtworkLayout.label", {}, "Bố cục 2 cột (Artwork trái – Lyric phải)"), info: getText("settings.splitArtworkLayout.desc", {}, "Hiển thị ảnh bìa, tên bài hát và điều khiển phát nhạc ở cột trái khi tắt Right Sidebar / đủ rộng hoặc toàn màn hình."), key: "split-artwork-layout", type: ConfigSlider },
+		{
+			desc: getText("settings.splitArtworkLayout.label", {}, "Bố cục 2 cột (Artwork trái – Lyric phải)"),
+			info: getText("settings.splitArtworkLayout.desc", {}, "Chọn Tự động khi tắt Right Sidebar / toàn màn hình, hoặc chọn Luôn bật để ép hiển thị."),
+			key: "split-artwork-layout",
+			type: ConfigSelection,
+			options: {
+				auto: getText("settings.splitArtworkLayout.options.auto", {}, "Tự động (khi tắt Right Sidebar)"),
+				always: getText("settings.splitArtworkLayout.options.always", {}, "Luôn bật (Ép hiển thị)"),
+				off: getText("settings.splitArtworkLayout.options.off", {}, "Tắt (1 cột)"),
+			},
+		},
 		{ desc: getText("settings.fullscreenKey.label"), key: "fullscreen-key", type: ConfigHotkey },
 	];
 
