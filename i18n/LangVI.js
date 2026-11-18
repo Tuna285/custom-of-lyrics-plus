@@ -36,6 +36,7 @@ window.LANG_VI = {
     "serviceOrder": "Thứ tự Dịch vụ",
     "corsProxy": "CORS Proxy Template",
     "videoBackground": "Video Background",
+    "kawarpBackground": "Nền động Kawarp (WebGL2)",
     "generalBackground": "Nền chung",
     "appearanceColors": "Màu sắc Giao diện",
     "appearanceButton": "Kiểu Nút",
@@ -74,6 +75,15 @@ window.LANG_VI = {
         "left": "Trái",
         "center": "Giữa",
         "right": "Phải"
+      }
+    },
+    "splitArtworkLayout": {
+      "label": "Bố cục 2 cột (Artwork trái – Lyric phải)",
+      "desc": "Tự động hiện cột Artwork bên trái khi đóng Right Sidebar, hoặc ép luôn bật / tắt.",
+      "options": {
+        "auto": "Tự động (khi đóng Right Sidebar)",
+        "always": "Luôn bật",
+        "off": "Tắt (1 cột)"
       }
     },
     "fullscreenKey": {
@@ -149,6 +159,40 @@ window.LANG_VI = {
     },
     "backgroundBrightness": {
       "label": "Độ sáng nền"
+    },
+    "kawarpBackground": {
+      "label": "Nền động Kawarp (Artwork Blur)",
+      "desc": "Nền chuyển động chất lỏng WebGL2 trích xuất từ ảnh bìa bài hát (tự nhường cho Video Background khi bật)."
+    },
+    "kawarpBlur": {
+      "label": "Độ mờ nền (px):"
+    },
+    "kawarpBrightness": {
+      "label": "Độ sáng nền (%):"
+    },
+    "kawarpWarpIntensity": {
+      "label": "Độ uốn sóng (Warp %):"
+    },
+    "kawarpAnimationSpeed": {
+      "label": "Tốc độ chuyển động (%):"
+    },
+    "kawarpSaturation": {
+      "label": "Độ bão hòa màu (%):"
+    },
+    "kawarpScale": {
+      "label": "Tỷ lệ phóng (%):"
+    },
+    "kawarpContrast": {
+      "label": "Độ tương phản (%):"
+    },
+    "kawarpDithering": {
+      "label": "Khử vệt màu (Dithering)",
+      "desc": "Phủ nhiễu mịn IGN giúp triệt tiêu hiện tượng phân dải màu trên vùng chuyển sắc tối."
+    },
+    "kawarpReset": {
+      "label": "Khôi phục mặc định Kawarp",
+      "desc": "Đưa toàn bộ thông số Kawarp về mức chuẩn ban đầu.",
+      "button": "Đặt lại mặc định"
     },
     "videoBackground": {
       "label": "Video Background",

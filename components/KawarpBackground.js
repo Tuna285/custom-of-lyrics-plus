@@ -322,6 +322,7 @@
             if (options.brightness !== undefined) this._brightness = Math.max(0, Math.min(2, options.brightness));
             if (options.contrast !== undefined) this._contrast = Math.max(0, Math.min(2, options.contrast));
             if (options.scale !== undefined) this._scale = Math.max(0.01, Math.min(4, options.scale));
+            if (options.dithering !== undefined) this._dithering = Math.max(0, Math.min(0.05, options.dithering));
         }
 
         normalizeSpotifyUrl(src) {
@@ -632,13 +633,14 @@
     const KawarpBackground = react.memo(({
         imageUrl,
         active = true,
-        blurPasses = 10,
-        warpIntensity = 0.5,
-        animationSpeed = 1.0,
-        saturation = 1.5,
-        brightness = 0.45,
-        contrast = 1.0,
+        blurPasses = 27,
+        warpIntensity = 0.8,
+        animationSpeed = 0.6,
+        saturation = 2.0,
+        brightness = 0.5,
+        contrast = 2.0,
         scale = 1.0,
+        dithering = 0.0045,
     }) => {
         const wrapRef = react.useRef(null);
         const canvasRef = react.useRef(null);
@@ -673,6 +675,7 @@
                     brightness,
                     contrast,
                     scale,
+                    dithering,
                 });
                 engineRef.current = engine;
                 lastImgRef.current = "";
@@ -716,8 +719,9 @@
                 brightness,
                 contrast,
                 scale,
+                dithering,
             });
-        }, [active, blurPasses, warpIntensity, animationSpeed, saturation, brightness, contrast, scale]);
+        }, [active, blurPasses, warpIntensity, animationSpeed, saturation, brightness, contrast, scale, dithering]);
 
         react.useEffect(() => {
             if (!active || !engineRef.current || !imageUrl) return;

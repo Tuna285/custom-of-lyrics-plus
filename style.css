@@ -1615,6 +1615,39 @@ div.lyrics-tabBar-headerItemLink {
   text-align: center;
 }
 
+#lyrics-plus-config-container input.adjust-value.lp-adjust-input,
+input.adjust-value.lp-adjust-input {
+  width: 68px !important;
+  min-width: 68px !important;
+  height: 28px !important;
+  padding: 2px 8px !important;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--lp-text, #ffffff);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  outline: none;
+  -moz-appearance: textfield;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+#lyrics-plus-config-container input.adjust-value.lp-adjust-input:focus,
+input.adjust-value.lp-adjust-input:focus {
+  border-color: var(--lp-accent, #1ed760);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+#lyrics-plus-config-container input.adjust-value.lp-adjust-input::-webkit-inner-spin-button,
+#lyrics-plus-config-container input.adjust-value.lp-adjust-input::-webkit-outer-spin-button,
+input.adjust-value.lp-adjust-input::-webkit-inner-spin-button,
+input.adjust-value.lp-adjust-input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
 #lyrics-plus-config-container .lp-range-number,
 .lp-range-number {
   width: 56px !important;

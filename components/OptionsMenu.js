@@ -424,16 +424,16 @@ const AdjustmentsMenu = react.memo(({ mode }) => {
 		{ desc: getText("contextMenu.fontSize"), key: "font-size", type: ConfigAdjust, min: fontSizeLimit.min, max: fontSizeLimit.max, step: fontSizeLimit.step },
 		{ desc: getText("contextMenu.lyricPos"), key: "lyric-position", type: ConfigRange, min: 0, max: 100, step: 5 },
 		{
-			desc: getText("settings.splitArtworkLayout.label", {}, "Bố cục Artwork trái – Lyric phải"),
+			desc: getText("settings.splitArtworkLayout.label", {}, "Split Layout (Artwork Left – Lyrics Right)"),
 			key: "split-artwork-layout",
 			type: ConfigSelection,
 			options: {
-				auto: getText("settings.splitArtworkLayout.options.auto", {}, "Tự động (tắt Right Sidebar)"),
-				always: getText("settings.splitArtworkLayout.options.always", {}, "Luôn bật (Ép hiển thị)"),
-				off: getText("settings.splitArtworkLayout.options.off", {}, "Tắt (1 cột)"),
+				auto: getText("settings.splitArtworkLayout.options.auto", {}, "Auto (when Right Sidebar is closed)"),
+				always: getText("settings.splitArtworkLayout.options.always", {}, "Always On"),
+				off: getText("settings.splitArtworkLayout.options.off", {}, "Off (Single Column)"),
 			},
 		},
-		{ desc: getText("settings.kawarpBackground.label", {}, "Nền Kawarp động (Artwork Blur)"), key: "kawarp-background", type: ConfigSlider },
+		{ desc: getText("settings.kawarpBackground.label", {}, "Kawarp Animated Background"), key: "kawarp-background", type: ConfigSlider },
 
 		// Playback & Features
 		{ desc: getText("contextMenu.trackDelay"), key: "delay", type: ConfigAdjust, min: Number.NEGATIVE_INFINITY, max: Number.POSITIVE_INFINITY, step: 250, when: () => mode === SYNCED || mode === KARAOKE },
@@ -453,8 +453,14 @@ const AdjustmentsMenu = react.memo(({ mode }) => {
 			} catch { }
 			if (typeof ConfigUtils !== "undefined" && ConfigUtils.setPersisted) {
 				ConfigUtils.setPersisted(`${APP_NAME}:visual:${name}`, value);
+				if (name === "split-artwork-layout") {
+					ConfigUtils.setPersisted(`${APP_NAME}:visual:split-layout-mode`, value);
+				}
 			} else {
 				localStorage.setItem(`${APP_NAME}:visual:${name}`, value);
+				if (name === "split-artwork-layout") {
+					localStorage.setItem(`${APP_NAME}:visual:split-layout-mode`, value);
+				}
 			}
 			// Persist per-track delay in UnifiedDB (user_tracks)
 			if (name === "delay") {

@@ -35,6 +35,7 @@ window.LANG_EN = {
     "serviceOrder": "Service Order & Toggle",
     "corsProxy": "CORS Proxy Template",
     "videoBackground": "Video Background",
+    "kawarpBackground": "Kawarp Animated Background",
     "generalBackground": "General Background",
     "appearanceColors": "Colors",
     "appearanceButton": "Button Style",
@@ -73,6 +74,15 @@ window.LANG_EN = {
         "left": "Left",
         "center": "Center",
         "right": "Right"
+      }
+    },
+    "splitArtworkLayout": {
+      "label": "Split Layout (Artwork Left – Lyrics Right)",
+      "desc": "Automatically show the album artwork deck on the left when the Right Sidebar is closed, or force it on/off.",
+      "options": {
+        "auto": "Auto (when Right Sidebar is closed)",
+        "always": "Always On",
+        "off": "Off (Single Column)"
       }
     },
     "fullscreenKey": {
@@ -148,6 +158,40 @@ window.LANG_EN = {
     },
     "backgroundBrightness": {
       "label": "Background brightness"
+    },
+    "kawarpBackground": {
+      "label": "Kawarp Animated Background",
+      "desc": "WebGL2 fluid shader background extracted from the current album art (yields to Video Background when active)."
+    },
+    "kawarpBlur": {
+      "label": "Background Blur (px):"
+    },
+    "kawarpBrightness": {
+      "label": "Background Brightness (%):"
+    },
+    "kawarpWarpIntensity": {
+      "label": "Warp Intensity (%):"
+    },
+    "kawarpAnimationSpeed": {
+      "label": "Animation Speed (%):"
+    },
+    "kawarpSaturation": {
+      "label": "Saturation (%):"
+    },
+    "kawarpScale": {
+      "label": "Scale (%):"
+    },
+    "kawarpContrast": {
+      "label": "Contrast (%):"
+    },
+    "kawarpDithering": {
+      "label": "Anti-banding Dithering",
+      "desc": "Apply subtle triangular IGN dithering to eliminate 8-bit gradient color banding."
+    },
+    "kawarpReset": {
+      "label": "Reset Kawarp Presets",
+      "desc": "Restore all Kawarp shader parameters to their recommended defaults.",
+      "button": "Reset Defaults"
     },
     "videoBackground": {
       "label": "Video Background",

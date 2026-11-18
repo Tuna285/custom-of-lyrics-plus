@@ -153,6 +153,25 @@ const SYNCED = 1;
 const UNSYNCED = 2;
 const GENIUS = 3;
 
+const KAWARP_DEFAULTS = {
+    "kawarp-blur": 27,
+    "kawarp-brightness": 50,
+    "kawarp-warp-intensity": 80,
+    "kawarp-animation-speed": 60,
+    "kawarp-saturation": 200,
+    "kawarp-scale": 100,
+    "kawarp-contrast": 200,
+    "kawarp-dithering": true,
+};
+window.KAWARP_DEFAULTS = KAWARP_DEFAULTS;
+
+const readNumericConfig = (key, fallback) => {
+    const raw = ConfigUtils.getPersisted(`lyrics-plus:visual:${key}`);
+    if (raw === null || raw === undefined || raw === "") return fallback;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) ? parsed : fallback;
+};
+
 //Configuration & Settings
 const CONFIG = {
     visual: {
@@ -233,9 +252,10 @@ const CONFIG = {
         "fullscreen-key": ConfigUtils.getPersisted("lyrics-plus:visual:fullscreen-key") || "f12",
         "synced-compact": ConfigUtils.getPersisted("lyrics-plus:visual:synced-compact") !== "false",
         "split-artwork-layout": (() => {
-            const raw = ConfigUtils.getPersisted("lyrics-plus:visual:split-artwork-layout");
-            if (raw === "always" || raw === "off" || raw === "auto") return raw;
-            if (raw === "false") return "off";
+            const v2 = ConfigUtils.getPersisted("lyrics-plus:visual:split-layout-mode");
+            if (v2 === "always" || v2 === "off" || v2 === "auto") return v2;
+            const legacy = ConfigUtils.getPersisted("lyrics-plus:visual:split-artwork-layout");
+            if (legacy === "always") return "always";
             return "auto";
         })(),
         "dual-genius": ConfigUtils.getPersisted("lyrics-plus:visual:dual-genius") === "true",
@@ -246,6 +266,14 @@ const CONFIG = {
         "global-delay": Number(ConfigUtils.getPersisted("lyrics-plus:visual:global-delay")) || 0,
         delay: 0,
         "kawarp-background": ConfigUtils.getPersisted("lyrics-plus:visual:kawarp-background") !== "false",
+        "kawarp-blur": readNumericConfig("kawarp-blur", KAWARP_DEFAULTS["kawarp-blur"]),
+        "kawarp-brightness": readNumericConfig("kawarp-brightness", KAWARP_DEFAULTS["kawarp-brightness"]),
+        "kawarp-warp-intensity": readNumericConfig("kawarp-warp-intensity", KAWARP_DEFAULTS["kawarp-warp-intensity"]),
+        "kawarp-animation-speed": readNumericConfig("kawarp-animation-speed", KAWARP_DEFAULTS["kawarp-animation-speed"]),
+        "kawarp-saturation": readNumericConfig("kawarp-saturation", KAWARP_DEFAULTS["kawarp-saturation"]),
+        "kawarp-scale": readNumericConfig("kawarp-scale", KAWARP_DEFAULTS["kawarp-scale"]),
+        "kawarp-contrast": readNumericConfig("kawarp-contrast", KAWARP_DEFAULTS["kawarp-contrast"]),
+        "kawarp-dithering": ConfigUtils.getPersisted("lyrics-plus:visual:kawarp-dithering") !== "false",
         "video-background": ConfigUtils.get("lyrics-plus:visual:video-background", false),
         "video-background-server": localStorage.getItem("lyrics-plus:visual:video-background-server") || "http://localhost:8000",
         "video-background-blur": Number(localStorage.getItem("lyrics-plus:visual:video-background-blur")) || 0,
