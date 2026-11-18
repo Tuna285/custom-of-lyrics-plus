@@ -3412,7 +3412,7 @@ input[type="range"].lp-range::-moz-range-track {
 }
 
 .lyrics-config-button.is-active {
-  background: rgba(255, 255, 255, 0.2);
+  border-color: rgba(255, 255, 255, 0.28);
   color: #ffffff;
 }
 

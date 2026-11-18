@@ -431,6 +431,8 @@ window.LANG_VI = {
     "editLyrics": "Chỉnh sửa Lời & Bản dịch",
     "conversion": "Chuyển đổi",
     "adjustments": "Tinh chỉnh",
+    "showArtwork": "Hiện cột Artwork",
+    "hideArtwork": "Ẩn cột Artwork",
     "videoSettings": "Cài đặt Video",
     "cacheLyrics": "Lưu Cache Lời",
     "lyricsCached": "Đã lưu Cache",

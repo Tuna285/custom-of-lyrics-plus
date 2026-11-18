@@ -439,6 +439,8 @@ window.LANG_EN = {
     "editLyrics": "Edit Lyrics & Translation",
     "conversion": "Conversion",
     "adjustments": "Adjustments",
+    "showArtwork": "Show Artwork",
+    "hideArtwork": "Hide Artwork",
     "videoSettings": "Video settings",
     "cacheLyrics": "Cache lyrics",
     "lyricsCached": "Lyrics cached",

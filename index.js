@@ -2004,6 +2004,55 @@ class LyricsContainer extends react.Component {
 						musixmatchSelectedLanguage: this.state.musixmatchTranslationLanguage || CONFIG.visual["musixmatch-translation-language"],
 					}),
 				react.createElement(AdjustmentsMenu, { mode, hasPerformer }),
+				// 2b. Split Artwork toggle button
+				!this.state.isFADMode &&
+					!(mode === GENIUS && CONFIG.visual["dual-genius"]) &&
+					react.createElement(
+						Spicetify.ReactComponent.TooltipWrapper,
+						{
+							label: isSplitLayout
+								? getText("tooltips.hideArtwork", {}, "Hide Artwork")
+								: getText("tooltips.showArtwork", {}, "Show Artwork"),
+						},
+						react.createElement(
+							"button",
+							{
+								className: `lyrics-config-button${isSplitLayout ? " is-active" : ""}`,
+								"aria-pressed": isSplitLayout,
+								"aria-label": isSplitLayout
+									? getText("tooltips.hideArtwork", {}, "Hide Artwork")
+									: getText("tooltips.showArtwork", {}, "Show Artwork"),
+								onClick: () => {
+									const container = this.containerRef?.current;
+									const mainView = document.querySelector(".Root__main-view");
+									const width = container?.clientWidth || mainView?.clientWidth || window.innerWidth || 0;
+									const autoWouldShow = !this._isRightSidebarExpanded() && width >= 560;
+									const wantShow = !isSplitLayout;
+									const nextVal = wantShow === autoWouldShow ? "auto" : (wantShow ? "always" : "off");
+									CONFIG.visual["split-artwork-layout"] = nextVal;
+									if (typeof ConfigUtils !== "undefined" && ConfigUtils.setPersisted) {
+										ConfigUtils.setPersisted(`${APP_NAME}:visual:split-artwork-layout`, nextVal);
+										ConfigUtils.setPersisted(`${APP_NAME}:visual:split-layout-mode`, nextVal);
+									} else {
+										localStorage.setItem(`${APP_NAME}:visual:split-artwork-layout`, nextVal);
+										localStorage.setItem(`${APP_NAME}:visual:split-layout-mode`, nextVal);
+									}
+									lyricContainerUpdate?.();
+								},
+							},
+							react.createElement("svg", {
+								width: 16,
+								height: 16,
+								viewBox: "0 0 16 16",
+								fill: "currentColor",
+								dangerouslySetInnerHTML: {
+									__html: isSplitLayout
+										? '<rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="3" y="4" width="4.5" height="8" rx="1" fill="currentColor"/><path d="M9.5 5.5h3.2M9.5 8h3.2M9.5 10.5h2.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>'
+										: '<rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M6.2 3v10" stroke="currentColor" stroke-width="1.2"/><path d="M8.5 5.5h4M8.5 8h4M8.5 10.5h2.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>',
+								},
+							})
+						)
+					),
 				// 3. Manual Lyrics Search button (All Providers)
 				react.createElement(
 					Spicetify.ReactComponent.TooltipWrapper,
