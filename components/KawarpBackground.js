@@ -635,7 +635,7 @@
         active = true,
         blurPasses = 27,
         warpIntensity = 0.8,
-        animationSpeed = 0.6,
+        animationSpeed = 0.5,
         saturation = 2.0,
         brightness = 0.5,
         contrast = 2.0,

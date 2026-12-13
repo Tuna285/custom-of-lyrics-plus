@@ -8,7 +8,7 @@
   "subfiles": [
     "assets/libs/kuroshiro.min.js",
     "assets/libs/kuroshiro-analyzer-kuromoji.min.js",
-    "assets/libs/aromanize.min.js",
+    "assets/libs/koroman.min.js",
     "assets/libs/opencc.min.js",
     "assets/libs/pinyin-pro.min.js",
     "utils/Namespace.js",

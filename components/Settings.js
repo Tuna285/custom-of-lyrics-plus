@@ -1,10 +1,16 @@
 
 
-const ButtonSVG = ({ icon, active = true, onClick }) => {
+const ButtonSVG = ({ active = true, onClick }) => {
 	return react.createElement(
 		"button",
-		{ className: `switch${active ? "" : " disabled"}`, onClick },
-		react.createElement("svg", { width: 16, height: 16, viewBox: "0 0 16 16", fill: "currentColor", dangerouslySetInnerHTML: { __html: icon } })
+		{
+			type: "button",
+			role: "switch",
+			"aria-checked": Boolean(active),
+			className: `switch lp-toggle-switch${active ? "" : " disabled"}`,
+			onClick,
+		},
+		react.createElement("span", { className: "lp-toggle-thumb", "aria-hidden": "true" })
 	);
 };
 
@@ -617,16 +623,18 @@ const ConfigRange = ({ name, defaultValue, min = 0, max = 100, step = 5, onChang
 				value,
 				onChange: handleSliderChange,
 			}),
-			react.createElement("input", {
-				type: "number",
-				className: "lp-range-number",
-				min,
-				max,
-				step,
-				value,
-				onChange: handleInputChange,
-			}),
-			react.createElement("span", { style: { color: "var(--lp-text-muted)", fontSize: "12px" } }, "%")
+			react.createElement("div", { className: "lp-range-unit-box" },
+				react.createElement("input", {
+					type: "number",
+					className: "lp-range-number",
+					min,
+					max,
+					step,
+					value,
+					onChange: handleInputChange,
+				}),
+				react.createElement("span", { className: "lp-range-unit" }, "%")
+			)
 		)
 	);
 };
@@ -878,6 +886,7 @@ const ConfigHelper = () => {
 		{ desc: getText("settings.playbarButton.label"), key: "playbar-button", info: getText("settings.playbarButton.desc"), type: ConfigSlider },
 		{ desc: getText("settings.globalDelay.label"), info: getText("settings.globalDelay.desc"), key: "global-delay", type: ConfigAdjust, min: -10000, max: 10000, step: 250 },
 		{ desc: getText("settings.fontSize.label"), info: getText("settings.fontSize.desc"), key: "font-size", type: ConfigAdjust, min: fontSizeLimit.min, max: fontSizeLimit.max, step: fontSizeLimit.step },
+		{ desc: getText("settings.activeLineScale.label", {}, "Active line scale (%)"), info: getText("settings.activeLineScale.desc", {}, "Size ratio between the active line and surrounding lines (100% disables zoom)."), key: "active-line-scale", type: ConfigAdjust, min: activeLineScaleLimit.min, max: activeLineScaleLimit.max, step: activeLineScaleLimit.step },
 		{ desc: getText("settings.fontFamily.label"), info: getText("settings.fontFamily.desc"), key: "font-family", type: ConfigComboBox, placeholder: getText("settings.fontFamily.placeholder") || "Default (Spotify)", options: FONT_PRESETS },
 		{ desc: getText("settings.alignment.label"), key: "alignment", type: ConfigSelection, options: { left: getText("settings.alignment.options.left"), center: getText("settings.alignment.options.center"), right: getText("settings.alignment.options.right") } },
 		{
@@ -890,6 +899,23 @@ const ConfigHelper = () => {
 				always: getText("settings.splitArtworkLayout.options.always", {}, "Always On"),
 				off: getText("settings.splitArtworkLayout.options.off", {}, "Off (Single Column)"),
 			},
+		},
+		{
+			desc: getText("settings.artworkControlsMode.label", {}, "Artwork Controls & Bars"),
+			info: getText("settings.artworkControlsMode.desc", {}, "Keep playback controls visible, auto-hide and smoothly center the artwork until hovered, or always show only artwork and track info."),
+			key: "artwork-controls-mode",
+			type: ConfigSelection,
+			options: {
+				show: getText("settings.artworkControlsMode.options.show", {}, "Always Show"),
+				auto: getText("settings.artworkControlsMode.options.auto", {}, "Auto-hide (Hover to reveal)"),
+				hide: getText("settings.artworkControlsMode.options.hide", {}, "Minimal (Artwork & Info only)"),
+			},
+		},
+		{
+			desc: getText("settings.showProviderCredit.label", {}, "Show Provider Attribution"),
+			info: getText("settings.showProviderCredit.desc", {}, "Display lyrics provider and writer credits at the bottom of the lyrics view."),
+			key: "show-provider-credit",
+			type: ConfigSlider,
 		},
 		{ desc: getText("settings.fullscreenKey.label"), key: "fullscreen-key", type: ConfigHotkey },
 	];
@@ -1045,7 +1071,7 @@ const ConfigHelper = () => {
 							"kawarp-blur": 27,
 							"kawarp-brightness": 50,
 							"kawarp-warp-intensity": 80,
-							"kawarp-animation-speed": 60,
+							"kawarp-animation-speed": 50,
 							"kawarp-saturation": 200,
 							"kawarp-scale": 100,
 							"kawarp-contrast": 200,
@@ -1114,12 +1140,12 @@ const ConfigHelper = () => {
 				react.createElement(CollapsibleSection, { title: getText("sections.aboutAndUpdates") },
 					react.createElement("div", { className: "lp-update-card" },
 						react.createElement("div", null,
-							react.createElement("div", { className: "lp-update-title" }, `Lyric Plus Translate v${window.UpdateService?.CURRENT_VERSION || "1.9.7"}`),
+							react.createElement("div", { className: "lp-update-title" }, `Lyrics Plus Translate v${window.UpdateService?.CURRENT_VERSION || "1.9.7"}`),
 							react.createElement("div", { className: "lp-update-sub" }, getText("settings.updateAppSubtitle"))
 						),
 						react.createElement("button", {
 							type: "button",
-							className: "lp-btn lp-btn-primary",
+							className: "lp-btn lp-btn-secondary",
 							onClick: () => {
 								if (window.UpdateService?.checkForUpdates) {
 									window.UpdateService.checkForUpdates(false);

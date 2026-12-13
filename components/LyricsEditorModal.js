@@ -43,15 +43,39 @@ const LyricsEditorModal = (() => {
             );
             const m1 = mode1List?.[i]?.text ?? "";
             const m2 = mode2List?.[i]?.text ?? "";
+            const m1Str = typeof m1 === "string" ? m1 : Utils.extractPlainText(m1);
+            const m2Str = typeof m2 === "string" ? m2 : Utils.extractPlainText(m2);
+            const m1HasRuby = /<ruby>/i.test(m1Str);
+            const m2HasRuby = /<ruby>/i.test(m2Str);
+            const m1Editable = m1HasRuby ? rubyHtmlToEditable(m1Str) : m1Str;
+            const m2Editable = m2HasRuby ? rubyHtmlToEditable(m2Str) : m2Str;
             return {
                 id: nextRowId(),
                 timeStr: hasMs ? formatTimestampStr(startMs) : "",
                 origText: origText || "",
-                mode1Text: typeof m1 === "string" ? m1 : Utils.extractPlainText(m1),
-                mode2Text: typeof m2 === "string" ? m2 : Utils.extractPlainText(m2),
+                mode1Text: m1Editable,
+                mode2Text: m2Editable,
+                ...(m1HasRuby ? { origMode1Html: m1Str, origMode1Edit: m1Editable } : {}),
+                ...(m2HasRuby ? { origMode2Html: m2Str, origMode2Edit: m2Editable } : {}),
                 sourceLine: line || null,
             };
         });
+    }
+
+    function rubyHtmlToEditable(str) {
+        if (!str || typeof str !== "string" || !/<ruby>/i.test(str)) return str || "";
+        return str.replace(
+            /<ruby>([\s\S]*?)(?:<rp>[\s\S]*?<\/rp>)*<rt>([\s\S]*?)<\/rt>(?:<rp>[\s\S]*?<\/rp>)*<\/ruby>/gi,
+            "$1[$2]"
+        );
+    }
+
+    function editableToRubyHtml(str) {
+        if (!str || typeof str !== "string") return "";
+        return str.replace(
+            /([^\u3040-\u309F\s\[\]<>.,!?。、．，！？「」『』（）・]+)\[([^\[\]\n]+)\]/g,
+            "<ruby>$1<rp>(</rp><rt>$2</rt><rp>)</rp></ruby>"
+        );
     }
 
     function rowsToLrcText(rows) {
@@ -99,6 +123,8 @@ const LyricsEditorModal = (() => {
                 origText: cand.origText,
                 mode1Text: prev?.mode1Text || "",
                 mode2Text: prev?.mode2Text || "",
+                ...(prev?.origMode1Html ? { origMode1Html: prev.origMode1Html, origMode1Edit: prev.origMode1Edit } : {}),
+                ...(prev?.origMode2Html ? { origMode2Html: prev.origMode2Html, origMode2Edit: prev.origMode2Edit } : {}),
                 sourceLine: prev?.sourceLine || null,
             };
         });
@@ -154,8 +180,15 @@ const LyricsEditorModal = (() => {
             }
         }
 
-        const mode1Lines = cleanRows.map((r) => r.mode1Text || "");
-        const mode2Lines = cleanRows.map((r) => r.mode2Text || "");
+        const col1Ruby = cleanRows.some((r) => Boolean(r.origMode1Html));
+        const col2Ruby = cleanRows.some((r) => Boolean(r.origMode2Html));
+        const serializeModeLine = (text, origHtml, origEdit, isRubyCol) => {
+            const str = text || "";
+            if (origHtml && str === origEdit) return origHtml;
+            return isRubyCol ? editableToRubyHtml(str) : str;
+        };
+        const mode1Lines = cleanRows.map((r) => serializeModeLine(r.mode1Text, r.origMode1Html, r.origMode1Edit, col1Ruby));
+        const mode2Lines = cleanRows.map((r) => serializeModeLine(r.mode2Text, r.origMode2Html, r.origMode2Edit, col2Ruby));
 
         return {
             synced,
@@ -228,8 +261,8 @@ const LyricsEditorModal = (() => {
                     overflowXPrio: cur.style.getPropertyPriority("overflow-x"),
                 });
                 if (isShell) {
-                    cur.style.setProperty("width", "min(980px, 92vw)", "important");
-                    cur.style.setProperty("max-width", "92vw", "important");
+                    cur.style.setProperty("width", "min(1080px, 94vw)", "important");
+                    cur.style.setProperty("max-width", "94vw", "important");
                     cur.style.setProperty("min-width", "0", "important");
                 } else {
                     cur.style.setProperty("width", "100%", "important");

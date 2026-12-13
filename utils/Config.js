@@ -157,7 +157,7 @@ const KAWARP_DEFAULTS = {
     "kawarp-blur": 27,
     "kawarp-brightness": 50,
     "kawarp-warp-intensity": 80,
-    "kawarp-animation-speed": 60,
+    "kawarp-animation-speed": 50,
     "kawarp-saturation": 200,
     "kawarp-scale": 100,
     "kawarp-contrast": 200,
@@ -198,6 +198,7 @@ const CONFIG = {
         "lines-before": ConfigUtils.getPersisted("lyrics-plus:visual:lines-before") || "0",
         "lines-after": ConfigUtils.getPersisted("lyrics-plus:visual:lines-after") || "2",
         "font-size": ConfigUtils.getPersisted("lyrics-plus:visual:font-size") || "32",
+        "active-line-scale": readNumericConfig("active-line-scale", 116),
         "font-family": ConfigUtils.getPersisted("lyrics-plus:visual:font-family") || "",
         "lyric-position": Number(ConfigUtils.getPersisted("lyrics-plus:visual:lyric-position")) || 50,
         "translate:translated-lyrics-source": ConfigUtils.getPersisted("lyrics-plus:visual:translate:translated-lyrics-source") || "geminiVi",
@@ -255,10 +256,15 @@ const CONFIG = {
             const v2 = ConfigUtils.getPersisted("lyrics-plus:visual:split-layout-mode");
             if (v2 === "always" || v2 === "off" || v2 === "auto") return v2;
             const legacy = ConfigUtils.getPersisted("lyrics-plus:visual:split-artwork-layout");
-            if (legacy === "always") return "always";
-            return "auto";
+            if (legacy === "off" || legacy === "auto") return legacy;
+            return "always";
+        })(),
+        "artwork-controls-mode": (() => {
+            const v = ConfigUtils.getPersisted("lyrics-plus:visual:artwork-controls-mode");
+            return (v === "auto" || v === "hide" || v === "show") ? v : "auto";
         })(),
         "dual-genius": ConfigUtils.getPersisted("lyrics-plus:visual:dual-genius") === "true",
+        "show-provider-credit": ConfigUtils.getPersisted("lyrics-plus:visual:show-provider-credit") !== "false",
         "smart-pre-load": ConfigUtils.getPersisted("lyrics-plus:visual:smart-pre-load") !== "false",
         "smart-pre-load-time": ConfigUtils.getPersisted("lyrics-plus:visual:smart-pre-load-time") || "30",
         "pre-translation": ConfigUtils.getPersisted("lyrics-plus:visual:smart-pre-load") !== "false",

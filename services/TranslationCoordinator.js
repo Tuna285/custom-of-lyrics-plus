@@ -205,7 +205,7 @@ window.LyricsPlus.TranslationCoordinator = {
 			const unified = (typeof UnifiedDB !== "undefined" && UnifiedDB) || window.LyricsPlus?.UnifiedDB;
 			const targetLang = currentTargetLang || CONFIG.visual["translate:target-language"] || "vi";
 
-			if (unified?.ready) {
+			if (unified?.ready && !unified._userTracksLoaded) {
 				await unified.ready();
 			}
 
@@ -227,12 +227,12 @@ window.LyricsPlus.TranslationCoordinator = {
 						? `${currentUri}:${mode}:${styleKey}:${pronounKey}`
 						: `${currentUri}:${targetLang}:${mode}:${styleKey}:${pronounKey}`);
 
-				// Check cache first (async - L1 then L2)
-				let memCached = await CacheManager.get(cacheKey2);
+				// Check L1 RAM synchronously first, then async L2 IndexedDB
+				let memCached = CacheManager.getSync?.(cacheKey2) || await CacheManager.get(cacheKey2);
 				if (!memCached && isPhonetic) {
 					// Fallback to legacy phonetic key (which included style:pronoun)
 					const legacyKey = `${currentUri}:${mode}:${styleKey}:${pronounKey}`;
-					memCached = await CacheManager.get(legacyKey);
+					memCached = CacheManager.getSync?.(legacyKey) || await CacheManager.get(legacyKey);
 					if (memCached) {
 						CacheManager.set(cacheKey2, memCached);
 					}
@@ -260,12 +260,16 @@ window.LyricsPlus.TranslationCoordinator = {
 			return null;
 		};
 
-		// Preload cached translations (async)
-		if (displayMode1 && displayMode1 !== "none" && !self._dmResults[currentUri][displayMode1]) {
-			self._dmResults[currentUri][displayMode1] = await tryLoadCachedTranslation(displayMode1);
-		}
-		if (displayMode2 && displayMode2 !== "none" && !self._dmResults[currentUri][displayMode2]) {
-			self._dmResults[currentUri][displayMode2] = await tryLoadCachedTranslation(displayMode2);
+		// Preload cached translations in parallel (async)
+		const needCache1 = Boolean(displayMode1 && displayMode1 !== "none" && !self._dmResults[currentUri][displayMode1]);
+		const needCache2 = Boolean(displayMode2 && displayMode2 !== "none" && !self._dmResults[currentUri][displayMode2]);
+		if (needCache1 || needCache2) {
+			const [res1, res2] = await Promise.all([
+				needCache1 ? tryLoadCachedTranslation(displayMode1) : Promise.resolve(undefined),
+				needCache2 ? tryLoadCachedTranslation(displayMode2) : Promise.resolve(undefined),
+			]);
+			if (needCache1 && res1 !== undefined) self._dmResults[currentUri][displayMode1] = res1;
+			if (needCache2 && res2 !== undefined) self._dmResults[currentUri][displayMode2] = res2;
 		}
 
 		// Get current results - always read from _dmResults to avoid stale closure

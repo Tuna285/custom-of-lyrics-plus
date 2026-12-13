@@ -63,6 +63,10 @@ window.LANG_EN = {
       "label": "Font size",
       "desc": "(or Ctrl + Mouse scroll in main app)"
     },
+    "activeLineScale": {
+      "label": "Active line scale (%)",
+      "desc": "Size ratio between the active line and surrounding lines (100% disables zoom)."
+    },
     "fontFamily": {
       "label": "Font family",
       "desc": "Custom font for lyrics (leave blank for Spotify default).",
@@ -84,6 +88,19 @@ window.LANG_EN = {
         "always": "Always On",
         "off": "Off (Single Column)"
       }
+    },
+    "artworkControlsMode": {
+      "label": "Artwork Controls & Bars",
+      "desc": "Keep playback controls visible, auto-hide and smoothly center the artwork until hovered, or always show only artwork and track info.",
+      "options": {
+        "show": "Always Show",
+        "auto": "Auto-hide (Hover to reveal)",
+        "hide": "Minimal (Artwork & Info only)"
+      }
+    },
+    "showProviderCredit": {
+      "label": "Show Provider Attribution",
+      "desc": "Display lyrics provider and writer credits at the bottom of the lyrics view."
     },
     "fullscreenKey": {
       "label": "Fullscreen hotkey"
@@ -217,29 +234,29 @@ window.LANG_EN = {
       "desc": "Enable detailed console logging for troubleshooting. Shows lyrics processing, translation requests, and timing info."
     },
     "jaDetectThreshold": {
-      "label": "Text convertion: Japanese Detection threshold (Advanced)",
-      "desc": "Checks if whenever Kana is dominant in lyrics..."
+      "label": "Text conversion: Japanese detection threshold",
+      "desc": "Threshold used to detect when Kana script is dominant in lyrics."
     },
     "hansDetectThreshold": {
-      "label": "Text convertion: Tradition-Simplified Detection threshold (Advanced)",
-      "desc": "Checks if whenever Traditional or Simplified is dominant..."
+      "label": "Text conversion: Traditional–Simplified threshold",
+      "desc": "Threshold used to distinguish Traditional and Simplified Chinese characters."
     },
     "musixmatchLanguage": {
-      "label": "Musixmatch Translation Language.",
-      "desc": "Choose the language you want to translate the lyrics to..."
+      "label": "Musixmatch Translation Language",
+      "desc": "Target language for Musixmatch built-in translations."
     },
     "clearMemoryCache": {
       "label": "Clear Memory Cache",
-      "desc": "Loaded lyrics are cached in memory...",
+      "desc": "Lyrics are cached in memory for faster switching.",
       "button": "Clear memory cache"
     },
     "uiSwitchOnColor": {
       "label": "Toggle active color",
-      "desc": "Color of enabled circular toggle buttons."
+      "desc": "Color of enabled toggle switches."
     },
     "uiSwitchOffColor": {
       "label": "Toggle inactive color",
-      "desc": "Color of disabled/inactive circular toggle buttons."
+      "desc": "Color of disabled/inactive toggle switches."
     },
     "uiAccentColor": {
       "label": "Accent/hover outline color",

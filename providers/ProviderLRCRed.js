@@ -12,10 +12,13 @@ const ProviderLRCRed = (() => {
   }
 
   async function request(path) {
-    const response = await fetch(`${baseURL}${path}`, {
+    const opts = {
       headers: { "X-Client-ID": `Spicetify/${Spicetify.Config.version} (https://github.com/spicetify/cli)` },
-      signal: AbortSignal.timeout(10000),
-    });
+    };
+    if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+      opts.signal = AbortSignal.timeout(5000);
+    }
+    const response = await fetch(`${baseURL}${path}`, opts);
     if (response.status === 404) return null;
     if (!response.ok) throw new Error(`lrc.red request failed: ${response.status}`);
     return response;

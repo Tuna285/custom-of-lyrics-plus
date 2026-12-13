@@ -33,7 +33,7 @@ const IDLE_GRACE_MS = 1500;
 // Minimum time the "♪" must remain visible before the next lyric, otherwise skip it.
 // Set to 5s to guarantee comfortable, unhurried 3-dot animation without fast flashing.
 const IDLE_MIN_VISIBLE_MS = 5000;
-const IDLE_EXIT_LEAD_MS = 1200;
+const IDLE_EXIT_LEAD_MS = 900;
 const IDLE_SEEK_THRESHOLD_MS = 1000;
 // Minimum raw interval between consecutive lines before we'll even consider inserting "♪".
 const GAP_THRESHOLD_MIN = 10500;
@@ -241,11 +241,11 @@ const getIdlingTiming = (startTime, nextLineStartTime, pos) => {
     const duration = Math.max(rawDuration, IDLE_MIN_VISIBLE_MS);
     const activeDuration = Math.max(duration - IDLE_EXIT_LEAD_MS, 1);
     const activeProgress = Math.min(Math.max((pos - currentStartTime) / activeDuration, 0), 1);
-    // Time dot 3's glow peak (85% of idlingPulse) to land right at activeDuration so exit begins immediately after peak
-    const stage = activeProgress >= 0.65 ? 3 : activeProgress >= 0.35 ? 2 : activeProgress >= 0.05 ? 1 : 0;
+    // Delay = 32% of activeDuration so dot 3 finishes idlingPulse at 90% and joins the shared wave before exit
+    const stage = activeProgress >= 0.58 ? 3 : activeProgress >= 0.32 ? 2 : activeProgress >= 0.05 ? 1 : 0;
 
     return {
-        delay: activeDuration * 0.4,
+        delay: activeDuration * 0.32,
         stage,
         isExiting: pos >= nextStartTime - IDLE_EXIT_LEAD_MS,
     };
@@ -333,14 +333,18 @@ const resolveNextIdleSeekEpoch = (prevState, nextState, isNoteLine, posJumpMs = 
 };
 
 const useDiscreteSyncedState = (lines, minActiveIndex = 0, enabled = true) => {
+    const readPaused = () =>
+        typeof Spicetify !== "undefined" ? Boolean(Spicetify.Player?.data?.is_paused ?? Spicetify.Player?.data?.isPaused) : false;
+
     const [syncState, setSyncState] = useState(() => {
         if (!enabled) {
-            return { activeLineIndex: 0, idleStage: 0, isIdleExiting: false, idleSeekEpoch: 0, seekEpoch: 0 };
+            return { activeLineIndex: 0, idleStage: 0, isIdleExiting: false, idleSeekEpoch: 0, seekEpoch: 0, isPaused: false };
         }
         return {
             ...evaluateSyncState(lines, getSyncedPlaybackPosition(), minActiveIndex),
             idleSeekEpoch: 0,
             seekEpoch: 0,
+            isPaused: readPaused(),
         };
     });
     const stateRef = useRef(syncState);
@@ -351,8 +355,8 @@ const useDiscreteSyncedState = (lines, minActiveIndex = 0, enabled = true) => {
         if (!enabled) {
             lastPosRef.current = null;
             const prev = stateRef.current;
-            if (prev.activeLineIndex !== 0 || prev.idleStage !== 0 || prev.isIdleExiting || prev.idleSeekEpoch !== 0 || prev.seekEpoch !== 0) {
-                const reset = { activeLineIndex: 0, idleStage: 0, isIdleExiting: false, idleSeekEpoch: 0, seekEpoch: 0 };
+            if (prev.activeLineIndex !== 0 || prev.idleStage !== 0 || prev.isIdleExiting || prev.idleSeekEpoch !== 0 || prev.seekEpoch !== 0 || prev.isPaused) {
+                const reset = { activeLineIndex: 0, idleStage: 0, isIdleExiting: false, idleSeekEpoch: 0, seekEpoch: 0, isPaused: false };
                 stateRef.current = reset;
                 setSyncState(reset);
             }
@@ -360,16 +364,33 @@ const useDiscreteSyncedState = (lines, minActiveIndex = 0, enabled = true) => {
         }
 
         const nextPos = getSyncedPlaybackPosition();
-        const isPaused = typeof Spicetify !== "undefined" ? Spicetify.Player?.data?.is_paused : false;
-        if (!force && isPaused && nextPos === lastPosRef.current) {
+        const isPaused = readPaused();
+        if (!force && isPaused && isPaused === stateRef.current.isPaused && nextPos === lastPosRef.current) {
             return;
         }
         const hadPrevPos = lastPosRef.current !== null;
         const posJumpMs = hadPrevPos ? Math.abs(nextPos - lastPosRef.current) : 0;
         lastPosRef.current = nextPos;
 
-        const nextEval = evaluateSyncState(lines, nextPos, minActiveIndex);
+        let nextEval = evaluateSyncState(lines, nextPos, minActiveIndex);
         const prev = stateRef.current;
+        // Ignore sub-200ms Spotify PlaybackAPI clock jitter backward across a line boundary so fast transitions never bounce back and forth
+        if (!force && posJumpMs < 200 && nextEval.activeLineIndex < prev.activeLineIndex) {
+            const prevLineStart = Number(lines[prev.activeLineIndex]?.startTime) || 0;
+            if (nextPos >= prevLineStart - 200) {
+                nextEval = { ...nextEval, activeLineIndex: prev.activeLineIndex };
+                const heldLine = lines[prev.activeLineIndex];
+                if (isRenderableNoteLine(heldLine)) {
+                    const afterLine = lines[prev.activeLineIndex + 1];
+                    const idle = getIdlingTiming(heldLine.startTime, afterLine?.startTime, nextPos);
+                    nextEval.idleStage = idle ? idle.stage : 0;
+                    nextEval.isIdleExiting = idle ? idle.isExiting : false;
+                } else {
+                    nextEval.idleStage = 0;
+                    nextEval.isIdleExiting = false;
+                }
+            }
+        }
         const nextEpoch = resolveNextIdleSeekEpoch(
             prev,
             nextEval,
@@ -382,9 +403,10 @@ const useDiscreteSyncedState = (lines, minActiveIndex = 0, enabled = true) => {
             nextEval.idleStage !== prev.idleStage ||
             nextEval.isIdleExiting !== prev.isIdleExiting ||
             nextEpoch !== prev.idleSeekEpoch ||
-            nextSeekEpoch !== prev.seekEpoch
+            nextSeekEpoch !== prev.seekEpoch ||
+            isPaused !== prev.isPaused
         ) {
-            const nextState = { ...nextEval, idleSeekEpoch: nextEpoch, seekEpoch: nextSeekEpoch };
+            const nextState = { ...nextEval, idleSeekEpoch: nextEpoch, seekEpoch: nextSeekEpoch, isPaused };
             stateRef.current = nextState;
             setSyncState(nextState);
         }
@@ -401,7 +423,7 @@ const useDiscreteSyncedState = (lines, minActiveIndex = 0, enabled = true) => {
     return syncState;
 };
 
-const renderIdlingIndicator = ({ startTime, nextLineStartTime, isActive, idleStage = 0, isIdleExiting = false, idleSeekEpoch = 0, animationIndex, isPadding, key, ref }) => {
+const renderIdlingIndicator = ({ startTime, nextLineStartTime, isActive, idleStage = 0, isIdleExiting = false, idleSeekEpoch = 0, isPaused = false, animationIndex, isPadding, key, ref }) => {
     const timing = getIdlingTiming(startTime, nextLineStartTime, Number(startTime) || 0);
     if (!timing) {
         return null;
@@ -420,6 +442,7 @@ const renderIdlingIndicator = ({ startTime, nextLineStartTime, isActive, idleSta
         isPadding,
         isExiting,
         isExited,
+        isPaused: active && Boolean(isPaused),
         seekKey: active ? idleSeekEpoch : 0,
         key,
         ref,
@@ -496,10 +519,17 @@ const computeCenteredScrollTop = (containerHeight, elementTop, elementHeight, po
 };
 
 const AUTO_SNAP_DELAY_MS = 2500;
-const SPRING_OMEGA = 8.2;
+const SPRING_OMEGA = 11.2;
+const SCALE_OMEGA = 13.5;
+const CASCADE_STAGGER_SEC = 0.022;
+const CASCADE_MAX_DELAY_SEC = 0.132;
 const SPRING_SETTLE_EPSILON = 0.03;
 const SPRING_VELOCITY_EPSILON = 0.5;
+const SCALE_SETTLE_EPSILON = 0.0005;
+const SCALE_VELOCITY_EPSILON = 0.005;
 const SPRING_MAX_DURATION_SEC = 1.2;
+const LINE_WINDOW_ABOVE = 14;
+const LINE_WINDOW_BELOW = 16;
 
 const getBlurTier = (distance) => Math.min(3, Math.abs(distance || 0));
 
@@ -513,15 +543,20 @@ const getAnimationTimestampMs = () =>
         ? performance.now()
         : Date.now();
 
-const setContentTransformY = (contentEl, translateY) => {
-    if (!contentEl?.style) return;
-    if (Math.abs(translateY) < 0.02) {
-        if (contentEl.style.transform) contentEl.style.transform = "";
-        if (contentEl.style.willChange) contentEl.style.willChange = "";
-        return;
-    }
-    contentEl.style.willChange = "transform";
-    contentEl.style.transform = `translate3d(0, ${translateY.toFixed(3)}px, 0)`;
+const getConfiguredInactiveScale = () => {
+    const raw = typeof CONFIG !== "undefined" ? Number(CONFIG?.visual?.["active-line-scale"]) : NaN;
+    const pct = clampNumber(Number.isFinite(raw) ? raw : 116, 100, 135);
+    return Number((100 / pct).toFixed(4));
+};
+
+const createLineStateStore = () => (typeof WeakMap !== "undefined" ? new WeakMap() : new Map());
+
+const formatLineTransform = (offsetY, scale) =>
+    `translate3d(0, ${offsetY.toFixed(2)}px, 0) scale(${scale.toFixed(4)})`;
+
+const getLineNodes = (contentEl) => {
+    if (!contentEl || typeof contentEl.querySelectorAll !== "function") return null;
+    return Array.from(contentEl.querySelectorAll(".lyrics-lyricsContainer-LyricsLine"));
 };
 
 /**
@@ -542,6 +577,24 @@ const evaluateCriticallyDampedSpring = (initialOffset, initialVelocity, elapsedS
         : { offset, velocity, settled: false };
 };
 
+const evaluateSpringTarget = (spring, nowSec, omega, settleEps = SPRING_SETTLE_EPSILON, velEps = SPRING_VELOCITY_EPSILON) => {
+    if (!spring) return { value: 0, velocity: 0, settled: true };
+    if (spring.settled) return { value: spring.targetVal, velocity: 0, settled: true };
+    const elapsedSec = nowSec - spring.startSec;
+    if (elapsedSec <= 0) {
+        return { value: spring.startVal, velocity: spring.startVel, settled: false };
+    }
+    const decay = Math.exp(-omega * elapsedSec);
+    const u0 = spring.startVal - spring.targetVal;
+    const coeff = spring.startVel + omega * u0;
+    const offset = (u0 + coeff * elapsedSec) * decay;
+    const velocity = (spring.startVel - omega * coeff * elapsedSec) * decay;
+    if (elapsedSec >= SPRING_MAX_DURATION_SEC || (Math.abs(offset) <= settleEps && Math.abs(velocity) <= velEps)) {
+        return { value: spring.targetVal, velocity: 0, settled: true };
+    }
+    return { value: spring.targetVal + offset, velocity, settled: false };
+};
+
 const shouldUseSpringScroll = ({ behavior, delta, velocity = 0, viewportHeight, reducedMotion, canAnimate }) => {
     if (behavior !== "smooth" || reducedMotion || !canAnimate) return false;
     const absDelta = Math.abs(delta || 0);
@@ -552,7 +605,7 @@ const shouldUseSpringScroll = ({ behavior, delta, velocity = 0, viewportHeight, 
 /**
  * Keeps the active synced lyric aligned inside a scrollable container while allowing
  * free manual wheel/touch/scrollbar scrolling with a delayed smooth snap-back,
- * unified critically-damped spring scrolling, and IntersectionObserver offscreen culling.
+ * unified AMLL-style per-line rAF spring engine (Y cascade + scale), and IO offscreen culling.
  */
 const useAutoSnapScroller = ({
     containerRef,
@@ -572,91 +625,137 @@ const useAutoSnapScroller = ({
     const snapTimerRef = useRef(null);
     const prevTrackKeyRef = useRef(trackKey);
     const prevSeekKeyRef = useRef(seekKey);
-    const springStateRef = useRef(null);
-    const cascadeAnimsRef = useRef([]);
+    const rafIdRef = useRef(0);
+    const engineEpochMsRef = useRef(0);
+    const lineStateMapRef = useRef(null);
+    if (!lineStateMapRef.current) {
+        lineStateMapRef.current = createLineStateStore();
+    }
+    const activeEntriesRef = useRef([]);
 
-    const cancelCascadeWave = useCallback(() => {
-        const anims = cascadeAnimsRef.current;
-        if (!anims.length) return;
-        for (let i = 0; i < anims.length; i++) {
-            try { anims[i].cancel(); } catch (_) {}
+    const stopSpringRaf = useCallback(() => {
+        if (rafIdRef.current && typeof cancelAnimationFrame === "function") {
+            cancelAnimationFrame(rafIdRef.current);
         }
-        cascadeAnimsRef.current = [];
+        rafIdRef.current = 0;
     }, []);
 
-    const triggerCascadeWave = useCallback((contentEl, targetEl, deltaPx) => {
-        if (!contentEl || !targetEl || Math.abs(deltaPx) < 2) return;
-        cancelCascadeWave();
-        const lines = typeof contentEl.querySelectorAll === "function"
-            ? Array.from(contentEl.querySelectorAll(".lyrics-lyricsContainer-LyricsLine"))
-            : Array.from(contentEl.children || []);
-        const targetIdx = lines.indexOf(targetEl);
-        if (targetIdx < 0) return;
+    const getTargetScaleForLine = useCallback((el, activeEl) => {
+        const inactiveScale = getConfiguredInactiveScale();
+        if (el === activeEl) return 1;
+        if (userScrollingRef.current && !el?.classList?.contains("lyrics-lyricsContainer-LyricsLine-paddingLine")) {
+            return Math.max(inactiveScale, 0.94);
+        }
+        return inactiveScale;
+    }, []);
 
-        const movingDown = deltaPx >= 0;
-        const amp = Math.min(1.0, Math.max(0.45, Math.abs(deltaPx) * 0.012));
-        const nudgePx = movingDown ? amp : -amp;
-        const startIdx = Math.max(0, targetIdx - 2);
-        const endIdx = Math.min(lines.length - 1, targetIdx + 5);
-        const created = [];
+    const paintLineImmediate = useCallback((el, y, scale, nowSec) => {
+        if (!el) return;
+        const transformStr = formatLineTransform(y, scale);
+        lineStateMapRef.current.set(el, {
+            pos: { startVal: y, targetVal: 0, startVel: 0, startSec: nowSec, settled: Math.abs(y) <= SPRING_SETTLE_EPSILON },
+            scale: { startVal: scale, targetVal: scale, startVel: 0, startSec: nowSec, settled: true },
+            lastTransform: transformStr,
+        });
+        if (el.style) {
+            el.style.transform = transformStr;
+        }
+    }, []);
 
-        for (let i = startIdx; i <= endIdx; i++) {
-            const el = lines[i];
-            if (!el || typeof el.animate !== "function") continue;
-            if (el.classList?.contains("lyrics-line-offscreen") || el.classList?.contains("lyrics-lyricsContainer-LyricsSpacerLine")) {
-                continue;
+    const stepLineSprings = useCallback((nowMs) => {
+        const nowSec = nowMs / 1000;
+        const entries = activeEntriesRef.current;
+        let anyMoving = false;
+        for (let i = 0; i < entries.length; i++) {
+            const el = entries[i];
+            if (!el || el.classList?.contains("lyrics-line-offscreen")) continue;
+            const st = lineStateMapRef.current.get(el);
+            if (!st) continue;
+            const nextPos = evaluateSpringTarget(st.pos, nowSec, SPRING_OMEGA, SPRING_SETTLE_EPSILON, SPRING_VELOCITY_EPSILON);
+            const nextScale = evaluateSpringTarget(st.scale, nowSec, SCALE_OMEGA, SCALE_SETTLE_EPSILON, SCALE_VELOCITY_EPSILON);
+            if (nextPos.settled) {
+                st.pos = { startVal: 0, targetVal: 0, startVel: 0, startSec: nowSec, settled: true };
             }
-            const waveIndex = movingDown ? Math.max(0, i - Math.max(0, targetIdx - 1)) : Math.max(0, (targetIdx + 1) - i);
-            try {
-                // Start cleanly from 0px at frame 0 so staggered delays never step-jump mid-scroll
-                const anim = el.animate(
-                    [
-                        { offset: 0, transform: "translate3d(0, 0px, 0)", easing: "cubic-bezier(0.33, 1, 0.68, 1)" },
-                        { offset: 0.28, transform: `translate3d(0, ${nudgePx.toFixed(3)}px, 0)`, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
-                        { offset: 1, transform: "translate3d(0, 0px, 0)" },
-                    ],
-                    {
-                        duration: 320,
-                        delay: Math.min(84, waveIndex * 14),
-                        composite: "add",
-                        fill: "none",
-                    }
-                );
-                if (anim) {
-                    created.push(anim);
-                    anim.onfinish = () => {
-                        const list = cascadeAnimsRef.current;
-                        const pos = list.indexOf(anim);
-                        if (pos !== -1) list.splice(pos, 1);
-                    };
-                }
-            } catch (_) {}
+            if (nextScale.settled) {
+                st.scale = { startVal: st.scale.targetVal, targetVal: st.scale.targetVal, startVel: 0, startSec: nowSec, settled: true };
+            }
+            const nextTransform = formatLineTransform(nextPos.value, nextScale.value);
+            if (el.style && nextTransform !== st.lastTransform) {
+                el.style.transform = nextTransform;
+                st.lastTransform = nextTransform;
+            }
+            if (!nextPos.settled || !nextScale.settled) {
+                anyMoving = true;
+            }
         }
-        cascadeAnimsRef.current = created;
-    }, [cancelCascadeWave]);
+        return anyMoving;
+    }, []);
 
-    const cancelSpringScroll = useCallback(({ commit = true, resetTransform = true, cancelCascade = true } = {}) => {
-        if (cancelCascade) {
-            cancelCascadeWave();
-        }
-        const activeSpring = springStateRef.current;
+    const startSpringRaf = useCallback(() => {
+        if (rafIdRef.current || typeof requestAnimationFrame !== "function") return;
+        const tick = (frameTimeMs) => {
+            rafIdRef.current = 0;
+            const sampleMs = Number.isFinite(frameTimeMs)
+                ? Math.max(frameTimeMs, engineEpochMsRef.current)
+                : getAnimationTimestampMs();
+            if (stepLineSprings(sampleMs)) {
+                rafIdRef.current = requestAnimationFrame(tick);
+            }
+        };
+        rafIdRef.current = requestAnimationFrame(tick);
+    }, [stepLineSprings]);
+
+    const cancelSpringScroll = useCallback(({ commit = true } = {}) => {
+        stopSpringRaf();
         const container = containerRef?.current;
-        if (activeSpring) {
-            if (activeSpring.rafId && typeof cancelAnimationFrame === "function") {
-                cancelAnimationFrame(activeSpring.rafId);
+        const target = targetRef?.current;
+        const nowMs = getAnimationTimestampMs();
+        const nowSec = nowMs / 1000;
+        const entries = activeEntriesRef.current;
+
+        if (commit && container && Number.isFinite(container.scrollTop) && target) {
+            const activeSt = lineStateMapRef.current.get(target);
+            if (activeSt && !activeSt.pos?.settled) {
+                const liveActivePos = evaluateSpringTarget(activeSt.pos, nowSec, SPRING_OMEGA, SPRING_SETTLE_EPSILON, SPRING_VELOCITY_EPSILON);
+                if (Math.abs(liveActivePos.value) > SPRING_SETTLE_EPSILON) {
+                    container.scrollTop = Math.max(0, container.scrollTop - liveActivePos.value);
+                }
             }
-            if (commit && container && Number.isFinite(container.scrollTop)) {
-                const liveOffset = Number.isFinite(activeSpring.currentOffset)
-                    ? activeSpring.currentOffset
-                    : activeSpring.initialOffset;
-                container.scrollTop = activeSpring.targetTop + liveOffset;
+        }
+
+        let anyScaleMoving = false;
+        for (let i = 0; i < entries.length; i++) {
+            const el = entries[i];
+            if (!el) continue;
+            const targetScale = getTargetScaleForLine(el, target);
+            const prev = lineStateMapRef.current.get(el);
+            const liveScale = prev
+                ? evaluateSpringTarget(prev.scale, nowSec, SCALE_OMEGA, SCALE_SETTLE_EPSILON, SCALE_VELOCITY_EPSILON)
+                : { value: targetScale, velocity: 0, settled: true };
+            const scaleSettled = !commit || Math.abs(liveScale.value - targetScale) <= SCALE_SETTLE_EPSILON;
+            const startScale = scaleSettled ? targetScale : liveScale.value;
+            const transformStr = formatLineTransform(0, startScale);
+            lineStateMapRef.current.set(el, {
+                pos: { startVal: 0, targetVal: 0, startVel: 0, startSec: nowSec, settled: true },
+                scale: {
+                    startVal: startScale,
+                    targetVal: targetScale,
+                    startVel: scaleSettled ? 0 : liveScale.velocity,
+                    startSec: nowSec,
+                    settled: scaleSettled,
+                },
+                lastTransform: transformStr,
+            });
+            if (el.style && !el.classList?.contains("lyrics-line-offscreen")) {
+                el.style.transform = transformStr;
             }
-            springStateRef.current = null;
+            if (!scaleSettled) anyScaleMoving = true;
         }
-        if (resetTransform) {
-            setContentTransformY(contentRef?.current, 0);
+        if (anyScaleMoving && commit) {
+            engineEpochMsRef.current = nowMs;
+            startSpringRaf();
         }
-    }, [containerRef, contentRef, cancelCascadeWave]);
+    }, [stopSpringRaf, containerRef, targetRef, getTargetScaleForLine, startSpringRaf]);
 
     const setUserScrollingClass = useCallback((active) => {
         const container = containerRef.current;
@@ -690,85 +789,124 @@ const useAutoSnapScroller = ({
             : Infinity;
         const nextTop = Math.min(rawTop, maxScrollTop);
 
-        const nowMs = getAnimationTimestampMs();
-        let currentTop = Number.isFinite(container.scrollTop) ? container.scrollTop : 0;
-        let currentVelocity = 0;
-
-        if (springStateRef.current) {
-            const active = springStateRef.current;
-            const elapsedSec = Math.max(0, (nowMs - active.startTimeMs) / 1000);
-            const current = evaluateCriticallyDampedSpring(active.initialOffset, active.initialVelocity, elapsedSec);
-            currentTop = active.targetTop + current.offset;
-            currentVelocity = current.velocity;
-            if (behavior === "smooth" && Math.abs(nextTop - active.targetTop) < 0.5) {
-                return true;
-            }
-        }
-
-        const delta = nextTop - currentTop;
-        const canAnimate =
+        const content = contentRef?.current;
+        const lines = getLineNodes(content);
+        const canAnimateLines = Boolean(
+            lines &&
+            lines.length > 0 &&
             typeof requestAnimationFrame === "function" &&
-            Number.isFinite(container.scrollTop);
+            Number.isFinite(container.scrollTop)
+        );
 
-        if (shouldUseSpringScroll({
-            behavior,
-            delta,
-            velocity: currentVelocity,
-            viewportHeight: container.clientHeight,
-            // Windows MinAnimate = 0 forces prefers-reduced-motion: reduce in Chromium; keep spring auto-scroll enabled
-            reducedMotion: false,
-            canAnimate,
-        })) {
-            cancelSpringScroll({ commit: false, resetTransform: false, cancelCascade: triggerCascade });
-            container.scrollTop = nextTop;
-            const actualTargetTop = Number.isFinite(container.scrollTop) ? container.scrollTop : nextTop;
-            const initialOffset = currentTop - actualTargetTop;
-            const content = contentRef?.current;
-
-            if (Math.abs(initialOffset) <= SPRING_SETTLE_EPSILON && Math.abs(currentVelocity) <= SPRING_VELOCITY_EPSILON) {
-                setContentTransformY(content, 0);
-                return true;
-            }
-
-            const state = {
-                targetTop: actualTargetTop,
-                initialOffset,
-                currentOffset: initialOffset,
-                initialVelocity: currentVelocity,
-                startTimeMs: nowMs,
-                rafId: 0,
-            };
-            springStateRef.current = state;
-            setContentTransformY(content, -initialOffset);
-            if (triggerCascade) {
-                triggerCascadeWave(content, target, -initialOffset);
-            }
-
-            const tick = (frameTimeMs) => {
-                if (springStateRef.current !== state) return;
-                const sampleMs = Number.isFinite(frameTimeMs)
-                    ? Math.max(frameTimeMs, state.startTimeMs)
-                    : getAnimationTimestampMs();
-                const elapsedSec = Math.max(0, (sampleMs - state.startTimeMs) / 1000);
-                const next = evaluateCriticallyDampedSpring(state.initialOffset, state.initialVelocity, elapsedSec);
-                state.currentOffset = next.offset;
-                if (next.settled) {
-                    setContentTransformY(contentRef?.current, 0);
-                    springStateRef.current = null;
-                    return;
-                }
-                setContentTransformY(contentRef?.current, -next.offset);
-                state.rafId = requestAnimationFrame(tick);
-            };
-
-            state.rafId = requestAnimationFrame(tick);
+        if (!canAnimateLines) {
+            cancelSpringScroll({ commit: false });
+            applyInstantScrollTop(container, nextTop, behavior);
             return true;
         }
 
-        cancelSpringScroll({ commit: false });
-        applyInstantScrollTop(container, nextTop, canAnimate ? "auto" : behavior);
+        const prevScrollTop = container.scrollTop;
+        const delta = nextTop - prevScrollTop;
+        const nowMs = getAnimationTimestampMs();
+        const nowSec = nowMs / 1000;
+        const activeIdx = lines.indexOf(target);
+        const activeStatePrev = lineStateMapRef.current.get(target);
+        const liveActivePos = activeStatePrev
+            ? evaluateSpringTarget(activeStatePrev.pos, nowSec, SPRING_OMEGA, SPRING_SETTLE_EPSILON, SPRING_VELOCITY_EPSILON)
+            : { value: 0, velocity: 0, settled: true };
+
+        const winStart = activeIdx >= 0 ? Math.max(0, activeIdx - LINE_WINDOW_ABOVE) : 0;
+        const winEnd = activeIdx >= 0 ? Math.min(lines.length - 1, activeIdx + LINE_WINDOW_BELOW) : Math.min(lines.length - 1, LINE_WINDOW_BELOW);
+
+        const prevEntries = activeEntriesRef.current;
+        const windowSet = new Set();
+        const nextEntries = [];
+        for (let i = winStart; i <= winEnd; i++) {
+            windowSet.add(lines[i]);
+            nextEntries.push(lines[i]);
+        }
+        // Settle any previously active window lines that just scrolled out of window so they never freeze at old transform
+        for (let i = 0; i < prevEntries.length; i++) {
+            const oldEl = prevEntries[i];
+            if (oldEl && !windowSet.has(oldEl)) {
+                paintLineImmediate(oldEl, 0, getTargetScaleForLine(oldEl, target), nowSec);
+            }
+        }
+        activeEntriesRef.current = nextEntries;
+
+        const maxSmoothJump = Math.max((container.clientHeight || 0) * 1.15, 650);
+        const absDelta = Math.abs(delta || 0);
+        // Windows MinAnimate = 0 forces prefers-reduced-motion: reduce in Chromium; keep AMLL spring enabled
+        const useSmoothScroll = behavior === "smooth" && absDelta <= maxSmoothJump;
+
+        if (!useSmoothScroll) {
+            stopSpringRaf();
+            applyInstantScrollTop(container, nextTop, "auto");
+            for (let i = winStart; i <= winEnd; i++) {
+                paintLineImmediate(lines[i], 0, getTargetScaleForLine(lines[i], target), nowSec);
+            }
+            return true;
+        }
+
+        const shouldScrollSpring = shouldUseSpringScroll({
+            behavior,
+            delta,
+            velocity: liveActivePos.velocity,
+            viewportHeight: container.clientHeight,
+            reducedMotion: false,
+            canAnimate: true,
+        });
+
+        container.scrollTop = nextTop;
+        engineEpochMsRef.current = nowMs;
+        let anyAnimating = false;
+        const movingDown = delta >= 0;
+
+        for (let i = winStart; i <= winEnd; i++) {
+            const el = lines[i];
+            const prev = lineStateMapRef.current.get(el);
+            const livePos = prev
+                ? evaluateSpringTarget(prev.pos, nowSec, SPRING_OMEGA, SPRING_SETTLE_EPSILON, SPRING_VELOCITY_EPSILON)
+                : { value: 0, velocity: 0, settled: true };
+            const liveScale = prev
+                ? evaluateSpringTarget(prev.scale, nowSec, SCALE_OMEGA, SCALE_SETTLE_EPSILON, SCALE_VELOCITY_EPSILON)
+                : { value: getTargetScaleForLine(el, target), velocity: 0, settled: true };
+
+            const nextStartY = shouldScrollSpring ? livePos.value + delta : 0;
+            const posSettled = !shouldScrollSpring || (Math.abs(nextStartY) <= SPRING_SETTLE_EPSILON && Math.abs(livePos.velocity) <= SPRING_VELOCITY_EPSILON);
+            let delaySec = 0;
+            if (!posSettled && triggerCascade && activeIdx >= 0 && Math.abs(delta) >= 2 && Math.abs(livePos.velocity) < 12) {
+                const waveIndex = movingDown ? Math.max(0, i - activeIdx) : Math.max(0, activeIdx - i);
+                delaySec = Math.min(CASCADE_MAX_DELAY_SEC, waveIndex * CASCADE_STAGGER_SEC);
+            }
+
+            const targetScale = getTargetScaleForLine(el, target);
+            const scaleSettled = Math.abs(liveScale.value - targetScale) <= SCALE_SETTLE_EPSILON && Math.abs(liveScale.velocity) <= SCALE_VELOCITY_EPSILON;
+            const initialTransform = formatLineTransform(posSettled ? 0 : nextStartY, scaleSettled ? targetScale : liveScale.value);
+
+            lineStateMapRef.current.set(el, {
+                pos: posSettled
+                    ? { startVal: 0, targetVal: 0, startVel: 0, startSec: nowSec, settled: true }
+                    : { startVal: nextStartY, targetVal: 0, startVel: livePos.velocity, startSec: nowSec + delaySec, settled: false },
+                scale: scaleSettled
+                    ? { startVal: targetScale, targetVal: targetScale, startVel: 0, startSec: nowSec, settled: true }
+                    : { startVal: liveScale.value, targetVal: targetScale, startVel: liveScale.velocity, startSec: nowSec, settled: false },
+                lastTransform: initialTransform,
+            });
+            if (el.style && !el.classList?.contains("lyrics-line-offscreen")) {
+                el.style.transform = initialTransform;
+            }
+            if (!posSettled || !scaleSettled) {
+                anyAnimating = true;
+            }
+        }
+
+        if (anyAnimating) {
+            startSpringRaf();
+        } else {
+            stopSpringRaf();
+        }
         return true;
-    }, [containerRef, contentRef, targetRef, enabled, positionPercent, cancelSpringScroll, triggerCascadeWave, applyInstantScrollTop]);
+    }, [enabled, containerRef, contentRef, targetRef, positionPercent, cancelSpringScroll, applyInstantScrollTop, stopSpringRaf, paintLineImmediate, getTargetScaleForLine, startSpringRaf]);
 
     const clearSnapTimer = useCallback(() => {
         if (snapTimerRef.current) {
@@ -788,9 +926,9 @@ const useAutoSnapScroller = ({
 
     const pauseForUserScroll = useCallback(() => {
         if (!enabled) return;
-        cancelSpringScroll();
         userScrollingRef.current = true;
         setUserScrollingClass(true);
+        cancelSpringScroll();
         clearSnapTimer();
         snapTimerRef.current = setTimeout(() => {
             snapTimerRef.current = null;
@@ -864,8 +1002,7 @@ const useAutoSnapScroller = ({
             }
             if (!userScrollingRef.current) {
                 const target = targetRef.current;
-                const activeSpring = springStateRef.current;
-                if (!viewportChanged && hasInitialCenteredRef.current && target && activeSpring) {
+                if (!viewportChanged && hasInitialCenteredRef.current && target) {
                     const rawUpdatedTop = computeCenteredScrollTop(
                         nextHeight,
                         getElementTopInContainer(container, target),
@@ -877,11 +1014,14 @@ const useAutoSnapScroller = ({
                         ? Math.max(0, scrollHeight - nextHeight)
                         : Infinity;
                     const updatedTop = Math.min(rawUpdatedTop, maxScrollTop);
-                    if (Math.abs(updatedTop - activeSpring.targetTop) < 1) {
+                    const deltaFromCur = Math.abs(updatedTop - (container.scrollTop || 0));
+                    if (deltaFromCur < 1) {
                         return;
                     }
-                    scrollToTarget("smooth", { triggerCascade: false });
-                    return;
+                    if (rafIdRef.current !== 0 || deltaFromCur < 24) {
+                        scrollToTarget("smooth", { triggerCascade: false });
+                        return;
+                    }
                 }
                 scrollToTarget("auto");
             }
@@ -900,10 +1040,19 @@ const useAutoSnapScroller = ({
         if (!container || !content || typeof content.querySelectorAll !== "function") return;
         const io = new IntersectionObserver(
             (entries) => {
+                const nowSec = getAnimationTimestampMs() / 1000;
+                const activeEl = targetRef.current;
                 for (const entry of entries) {
-                    const target = entry.target;
-                    if (target && target.classList) {
-                        target.classList.toggle("lyrics-line-offscreen", !entry.isIntersecting);
+                    const el = entry.target;
+                    if (el && el.classList) {
+                        el.classList.toggle("lyrics-line-offscreen", !entry.isIntersecting);
+                        if (entry.isIntersecting && el.style && rafIdRef.current === 0) {
+                            const st = lineStateMapRef.current.get(el);
+                            const expected = st?.lastTransform || formatLineTransform(0, getTargetScaleForLine(el, activeEl));
+                            if (el.style.transform !== expected) {
+                                paintLineImmediate(el, 0, getTargetScaleForLine(el, activeEl), nowSec);
+                            }
+                        }
                     }
                 }
             },
@@ -919,7 +1068,7 @@ const useAutoSnapScroller = ({
                 lines[i].classList?.remove("lyrics-line-offscreen");
             }
         };
-    }, [enabled, trackKey, lineCount, containerRef, contentRef]);
+    }, [enabled, trackKey, lineCount, containerRef, contentRef, targetRef, getTargetScaleForLine, paintLineImmediate]);
 
     const onWheel = useCallback((event) => {
         if (!enabled || event.ctrlKey) return;
@@ -1698,7 +1847,7 @@ const resolveEffectiveTempoBpm = (tempoBpm, lyrics) => {
     return Math.round(Math.max(65, Math.min(145, 40000 / avgMs)));
 };
 
-const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, isKara, trackUri, tempoBpm, onOpenEditor, ...props }) => {
+const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, showProviderCredit = true, isKara, trackUri, tempoBpm, onOpenEditor, ...props }) => {
     const lyrics = rawLyrics || [];
     const isReallySynced = lyrics.length > 0 && lyrics.some(l => l.startTime !== undefined);
     if (!isReallySynced && lyrics.length > 0) {
@@ -1706,6 +1855,7 @@ const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, i
             lyrics,
             provider,
             copyright,
+            showProviderCredit,
             isKara,
             trackUri,
             tempoBpm,
@@ -1728,7 +1878,7 @@ const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, i
 
     const lyricsId = useMemo(() => lyrics[0]?.text || "no-lyrics", [lyrics]);
 
-    const { activeLineIndex, idleStage, isIdleExiting, idleSeekEpoch, seekEpoch } = useDiscreteSyncedState(lyricWithEmptyLines, 1, true);
+    const { activeLineIndex, idleStage, isIdleExiting, idleSeekEpoch, seekEpoch, isPaused } = useDiscreteSyncedState(lyricWithEmptyLines, 1, true);
 
     const { scrollHandlers, resetUserScroll } = useAutoSnapScroller({
         containerRef: lyricContainerEle,
@@ -1825,6 +1975,7 @@ const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, i
                                 idleStage,
                                 isIdleExiting,
                                 idleSeekEpoch,
+                                isPaused,
                                 animationIndex,
                                 isPadding: isOutsideWindow,
                                 key: lineNumber ?? i,
@@ -1865,7 +2016,7 @@ const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, i
                                 nextTimedStart,
                                 tempoBpm: effectiveTempoBpm,
                                 isActive,
-                                keepSyncAlive: animationIndex >= -4 && animationIndex <= 2,
+                                keepSyncAlive: animationIndex >= -10 && animationIndex <= 10,
                                 isKara,
                                 speakerLabel: vMeta.showSpeakerLabel,
                                 bgVocal,
@@ -1883,12 +2034,13 @@ const SyncedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, i
         react.createElement(CreditFooter, {
             provider,
             copyright,
+            showProvider: showProviderCredit,
         }),
         renderLineContextPopover(contextMenuState, setContextMenuState, lyrics, trackUri, onOpenEditor)
     );
 });
 
-const SyncedExpandedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, isKara, trackUri, tempoBpm, onOpenEditor }) => {
+const SyncedExpandedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copyright, showProviderCredit = true, isKara, trackUri, tempoBpm, onOpenEditor }) => {
     const lyrics = rawLyrics || [];
     const [contextMenuState, setContextMenuState] = useState(null);
     const activeLineRef = useRef(null);
@@ -1905,7 +2057,7 @@ const SyncedExpandedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copy
 
     const positionPercent = CONFIG.visual["lyric-position"] ?? 50;
 
-    const { activeLineIndex, idleStage, isIdleExiting, idleSeekEpoch, seekEpoch } = useDiscreteSyncedState(padded, 0, isReallySynced);
+    const { activeLineIndex, idleStage, isIdleExiting, idleSeekEpoch, seekEpoch, isPaused } = useDiscreteSyncedState(padded, 0, isReallySynced);
 
     const { scrollHandlers, resetUserScroll } = useAutoSnapScroller({
         containerRef: pageRef,
@@ -1994,6 +2146,7 @@ const SyncedExpandedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copy
                         idleStage,
                         isIdleExiting,
                         idleSeekEpoch,
+                        isPaused,
                         animationIndex,
                         isPadding: false,
                         key: i,
@@ -2034,7 +2187,7 @@ const SyncedExpandedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copy
                         nextTimedStart,
                         tempoBpm: effectiveTempoBpm,
                         isActive,
-                        keepSyncAlive: isReallySynced && animationIndex >= -4 && animationIndex <= 2,
+                        keepSyncAlive: isReallySynced && animationIndex >= -10 && animationIndex <= 10,
                         isKara,
                         speakerLabel: vMeta.showSpeakerLabel,
                         bgVocal,
@@ -2054,6 +2207,7 @@ const SyncedExpandedLyricsPage = react.memo(({ lyrics: rawLyrics, provider, copy
         react.createElement(CreditFooter, {
             provider,
             copyright,
+            showProvider: showProviderCredit,
         }),
         react.createElement(SearchBar, null),
         renderLineContextPopover(contextMenuState, setContextMenuState, lyrics, trackUri, onOpenEditor)

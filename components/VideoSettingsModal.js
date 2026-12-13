@@ -169,11 +169,11 @@ window.LyricsPlus.openVideoSettingsModal = function(self) {
 					react.createElement("div", { className: "lp-track-title" }, info.title),
 					react.createElement("div", { className: "lp-track-sub" }, info.artist)
 				),
-				// YouTube Icon Link
+				// YouTube External Search Action
 				react.createElement(Spicetify.ReactComponent.TooltipWrapper, { label: getText("tooltips.searchYoutube") || "Search on YouTube" },
 					react.createElement("button", {
 						type: "button",
-						className: "lp-btn-icon",
+						className: "lp-btn lp-btn-ghost lp-btn-sm",
 						"aria-label": getText("tooltips.searchYoutube") || "Search on YouTube",
 						onClick: (e) => {
 							e.stopPropagation();
@@ -181,10 +181,13 @@ window.LyricsPlus.openVideoSettingsModal = function(self) {
 							const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
 							window.open(searchUrl, "_blank");
 						}
-					}, react.createElement("svg", {
-						width: 15, height: 15, viewBox: "0 0 16 16", fill: "currentColor", "aria-hidden": "true",
-						dangerouslySetInnerHTML: { __html: '<path d="M8.051 1.999h.089c.822.003 4.987.033 6.11.335a2.01 2.01 0 0 1 1.415 1.42c.101.38.172.883.22 1.402l.01.104.022.26.008.104c.065.914.073 1.77.074 1.957v.075c-.001.194-.01 1.108-.104 2.48l-.008.104-.022.26-.01.104c-.048.52-.119 1.023-.22 1.402a2.007 2.007 0 0 1-1.415 1.42c-1.16.312-5.569.334-6.18.335h-.142c-.309 0-1.587-.006-2.927-.052l-.17-.006-.287-.012-.17-.008c-1.372-.064-2.285-.102-2.484-.105a2.01 2.01 0 0 1-1.415-1.42c-.101-.38-.172-.882-.22-1.401l-.01-.104-.022-.26-.008-.104C.065 9.01.057 8.154.056 7.967v-.075c.001-.194.01-1.108.104-2.48l.008-.105.022-.26.01-.104c.048-.52.119-1.023.22-1.402a2.007 2.007 0 0 1 1.415-1.42C3.125 2.006 7.625 1.999 8.051 2zm-.965 3.19v4.62l4.002-2.31-4.002-2.31z"/>' }
-					}))
+					},
+						react.createElement("svg", {
+							width: 14, height: 14, viewBox: "0 0 16 16", fill: "currentColor", "aria-hidden": "true",
+							dangerouslySetInnerHTML: { __html: '<path d="M8.051 1.999h.089c.822.003 4.987.033 6.11.335a2.01 2.01 0 0 1 1.415 1.42c.101.38.172.883.22 1.402l.01.104.022.26.008.104c.065.914.073 1.77.074 1.957v.075c-.001.194-.01 1.108-.104 2.48l-.008.104-.022.26-.01.104c-.048.52-.119 1.023-.22 1.402a2.007 2.007 0 0 1-1.415 1.42c-1.16.312-5.569.334-6.18.335h-.142c-.309 0-1.587-.006-2.927-.052l-.17-.006-.287-.012-.17-.008c-1.372-.064-2.285-.102-2.484-.105a2.01 2.01 0 0 1-1.415-1.42c-.101-.38-.172-.882-.22-1.401l-.01-.104-.022-.26-.008-.104C.065 9.01.057 8.154.056 7.967v-.075c.001-.194.01-1.108.104-2.48l.008-.105.022-.26.01-.104c.048-.52.119-1.023.22-1.402a2.007 2.007 0 0 1 1.415-1.42C3.125 2.006 7.625 1.999 8.051 2zm-.965 3.19v4.62l4.002-2.31-4.002-2.31z"/>' }
+						}),
+						react.createElement("span", null, "YouTube ↗")
+					)
 				)
 			),
 
@@ -306,13 +309,30 @@ window.LyricsPlus.openVideoSettingsModal = function(self) {
 					)
 				),
 
-				// Manual URL/ID Input toggle
-				isManualInput ? react.createElement("div", { className: "lp-search-row" },
+				// Results section header + compact manual URL/ID action
+				react.createElement("div", { className: "lp-section-head" },
+					react.createElement("span", { className: "lp-section-label", style: { marginBottom: 0 } },
+						getText("videoModal.searchResults") || "Search Results"
+					),
+					!isManualInput && react.createElement("button", {
+						type: "button",
+						className: "lp-btn lp-btn-ghost lp-btn-sm",
+						onClick: (e) => {
+							e.stopPropagation();
+							e.preventDefault();
+							setIsManualInput(true);
+						},
+					}, "+ " + (getText("videoModal.enterManual") || "Enter ID/URL manually"))
+				),
+
+				// Inline Manual URL/ID Input
+				isManualInput && react.createElement("div", { className: "lp-search-row" },
 					react.createElement("input", {
 						type: "text",
 						className: "lp-input",
 						placeholder: "YouTube URL or 11-char Video ID",
 						value: manualInput,
+						autoFocus: true,
 						onChange: (e) => setManualInput(e.target.value),
 					}),
 					react.createElement("button", {
@@ -349,20 +369,11 @@ window.LyricsPlus.openVideoSettingsModal = function(self) {
 						react.createElement("line", { x1: 18, y1: 6, x2: 6, y2: 18 }),
 						react.createElement("line", { x1: 6, y1: 6, x2: 18, y2: 18 })
 					))
-				) : react.createElement("button", {
-					type: "button",
-					className: "lp-btn lp-btn-secondary lp-btn-full",
-					onClick: (e) => {
-						e.stopPropagation();
-						e.preventDefault();
-						setIsManualInput(true);
-					},
-				}, "+ " + (getText("videoModal.enterManual") || "Enter Video ID / YouTube URL manually...")),
+				),
 
 				// Search Results list
 				searchLoading ? react.createElement("div", { className: "lp-status-msg" }, LoadingIcon) : react.createElement("div", {
 					className: "lp-result-list",
-					style: { maxHeight: "260px" },
 				},
 					searchResults.length === 0 ? react.createElement("div", { className: "lp-status-msg" },
 						getText("videoModal.noResults") || "No videos found. Try a different query."

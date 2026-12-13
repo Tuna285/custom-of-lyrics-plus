@@ -1,4 +1,6 @@
 const dictPath = "https://cdn.jsdelivr.net/npm/kuromoji@0.1.2/dict";
+const PINYIN_MODERN_DICT_URL = "https://cdn.jsdelivr.net/npm/@pinyin-pro/data@1.3.1/json/modern.json";
+const PINYIN_DICT_CACHE_NAME = "lyrics-plus-libs-v1";
 
 // Translator Class - Coordinator for External Utils and API Delegation
 class Translator {
@@ -64,15 +66,25 @@ class Translator {
 				this.finished.ja = true;
 				break;
 			case "ko":
-				if (this.Aromanize) return;
-				await this.waitForGlobals(['Aromanize'], 5000);
-				this.Aromanize = Aromanize;
+				if (this.koroman || this.Aromanize) return;
+				try {
+					await this.waitForGlobals(['koroman'], 5000);
+					this.koroman = window.koroman;
+				} catch (err) {
+					if (typeof window.Aromanize !== "undefined") {
+						this.Aromanize = window.Aromanize;
+					} else {
+						throw err;
+					}
+				}
 				this.finished.ko = true;
 				break;
 			case "zh":
-				if (this.OpenCC) return;
-				await this.waitForGlobals(['OpenCC'], 5000);
-				this.OpenCC = OpenCC;
+				if (!this.OpenCC) {
+					await this.waitForGlobals(['OpenCC'], 5000);
+					this.OpenCC = OpenCC;
+				}
+				Translator.ensurePinyinModernDict().catch(() => {});
 				this.finished.zh = true;
 				break;
 		}
@@ -104,8 +116,13 @@ class Translator {
 	async convertToRomaja(text, target) {
 		await this.awaitFinished("ko");
 		if (target === "hangul") return text;
-		if (!this.Aromanize || typeof this.Aromanize.hangulToLatin !== "function") throw new Error("Korean converter not initialized");
-		return this.Aromanize.hangulToLatin(text, "rr-translit");
+		if (this.koroman && typeof this.koroman.romanize === "function") {
+			return this.koroman.romanize(text);
+		}
+		if (this.Aromanize && typeof this.Aromanize.hangulToLatin === "function") {
+			return this.Aromanize.hangulToLatin(text, "rr");
+		}
+		throw new Error("Korean converter not initialized");
 	}
 
 	async convertChinese(text, from, target) {
@@ -114,10 +131,71 @@ class Translator {
 		return converter(text);
 	}
 
+	static async ensurePinyinModernDict() {
+		if (Translator._pinyinModernLoaded) return true;
+		if (Translator._pinyinDictRetryAfter && Date.now() < Translator._pinyinDictRetryAfter) {
+			return false;
+		}
+		if (typeof window === "undefined" || typeof window.pinyinPro?.addDict !== "function") {
+			return false;
+		}
+		if (Translator._pinyinDictPromise) return Translator._pinyinDictPromise;
+
+		Translator._pinyinDictPromise = (async () => {
+			try {
+				let dictData = null;
+				if (typeof caches !== "undefined" && caches.open) {
+					try {
+						const cache = await caches.open(PINYIN_DICT_CACHE_NAME);
+						const cached = await cache.match(PINYIN_MODERN_DICT_URL);
+						if (cached) dictData = await cached.json();
+					} catch (_) {}
+				}
+
+				if (!dictData && typeof fetch === "function") {
+					const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+					const timer = controller ? setTimeout(() => controller.abort(), 5000) : null;
+					try {
+						const res = await fetch(PINYIN_MODERN_DICT_URL, controller ? { signal: controller.signal } : undefined);
+						if (res && res.ok) {
+							if (typeof caches !== "undefined" && caches.open) {
+								caches.open(PINYIN_DICT_CACHE_NAME)
+									.then((c) => c.put(PINYIN_MODERN_DICT_URL, res.clone()))
+									.catch(() => {});
+							}
+							dictData = await res.json();
+						}
+					} finally {
+						if (timer) clearTimeout(timer);
+					}
+				}
+
+				if (dictData && typeof window.pinyinPro?.addDict === "function") {
+					window.pinyinPro.addDict(dictData);
+					Translator._pinyinModernLoaded = true;
+					Translator._pinyinDictRetryAfter = 0;
+					return true;
+				}
+			} catch (e) {
+				console.warn("[Translator] Lazy @pinyin-pro/data load skipped, using core dict:", e?.message || e);
+			}
+			Translator._pinyinDictRetryAfter = Date.now() + 60000;
+			Translator._pinyinDictPromise = null;
+			return false;
+		})();
+
+		return Translator._pinyinDictPromise;
+	}
 
 	async convertToPinyin(text, options = {}) {
 		await this.awaitFinished("zh");
-		// pinyin-pro exposes `window.pinyinPro` when loaded via script tag
+		if (!Translator._pinyinModernLoaded) {
+			await Promise.race([
+				Translator.ensurePinyinModernDict(),
+				new Promise((resolve) => setTimeout(resolve, 2500)),
+			]);
+		}
+		// pinyin-pro exposes `window.pinyinPro` when loaded via bundled script
 		if (typeof window.pinyinPro !== 'undefined' && typeof window.pinyinPro.pinyin === 'function') {
 			try {
 				// pinyin-pro.pinyin(text, { toneType: 'mark' }) returns pinyin with tone marks
@@ -126,8 +204,7 @@ class Translator {
 				console.warn("[Translator] pinyin-pro failed:", e);
 			}
 		}
-		// If library is not loaded, return original text and show warning
-		console.warn("[Translator] pinyin-pro not available. Check if unpkg.com is accessible.");
+		console.warn("[Translator] pinyin-pro not available.");
 		return text;
 	}
 

@@ -8,32 +8,63 @@ const isNoteLine = (text) => {
 };
 
 // Optimized CreditFooter with better memoization
-const CreditFooter = react.memo(({ provider, copyright }) => {
-    if (provider === "local" || !provider) return null;
-
+const CreditFooter = react.memo(({ provider, copyright, showProvider = true }) => {
     const credit = useMemo(() => {
-        const credits = [getText("ui.providedBy", { provider })];
+        if (!showProvider || provider === "local" || !provider) return "";
+        const providerNorm = String(provider).trim().toLowerCase();
+        const header = getText("ui.providedBy", { provider });
+        const credits = [header];
         if (copyright) {
-            credits.push(...copyright.split("\n"));
+            const seen = new Set([providerNorm, header.trim().toLowerCase(), `${providerNorm}.net`]);
+            for (const rawPart of String(copyright).split("\n")) {
+                const part = rawPart.trim();
+                if (!part) continue;
+                const norm = part.toLowerCase();
+                if (seen.has(norm)) continue;
+                if (providerNorm === "netease" && norm.includes("netease cloud music")) continue;
+                seen.add(norm);
+                credits.push(part);
+            }
         }
         return credits.join(" • ");
-    }, [provider, copyright, CONFIG.visual["ui-language"]]);
+    }, [provider, copyright, showProvider, CONFIG.visual["ui-language"]]);
+
+    if (!credit) return null;
 
     return react.createElement(
         "p",
         {
             className: "lyrics-lyricsContainer-Provider main-type-mesto",
             dir: "auto",
+            title: credit,
         },
         credit
     );
 });
 
-const IDLE_RETURN_MS = 260;
 const IDLE_SHRINK_MS = 520;
-const IDLE_DOT_STAGGER_MS = 190;
+const IDLE_DOT_STAGGER_MS = 110;
 
-// Renders the 3-dot break indicator with discrete stage progression (0..3), wave-to-rest floating sequential exit, and seekKey reset
+const toMatchableDotTransform = (csTransform) => {
+    if (!csTransform || csTransform === "none") return "scale(1) translateY(0px)";
+    const m = csTransform.match(/^matrix\(\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*([^)]+)\s*\)$/);
+    if (m) {
+        const sx = Number.parseFloat(m[1]);
+        const sy = Number.parseFloat(m[4]);
+        const ty = Number.parseFloat(m[6]);
+        if (Number.isFinite(sx) && Number.isFinite(sy) && Number.isFinite(ty)) {
+            const s = (Math.abs(sx) + Math.abs(sy)) / 2;
+            const safeScale = s > 0 ? s : 1;
+            return `scale(${safeScale.toFixed(4)}) translateY(${ty.toFixed(2)}px)`;
+        }
+    }
+    if (/scale\(/.test(csTransform) && /translateY\(/.test(csTransform)) {
+        return csTransform;
+    }
+    return "scale(1) translateY(0px)";
+};
+
+// Renders the 3-dot break indicator with discrete stage progression (0..3), seamless direct wave-to-vanish exit, pause sync, and seekKey reset
 const IdlingIndicator = react.memo(react.forwardRef(({
     isActive = false,
     stage = 0,
@@ -42,9 +73,10 @@ const IdlingIndicator = react.memo(react.forwardRef(({
     isPadding = false,
     isExiting = false,
     isExited = false,
+    isPaused = false,
     seekKey = 0,
 }, ref) => {
-    const className = `lyrics-idling-indicator lyrics-lyricsContainer-LyricsLine${isActive ? " lyrics-lyricsContainer-LyricsLine-active" : ""}${isPadding ? " lyrics-lyricsContainer-LyricsLine-paddingLine" : ""}${isExiting ? " lyrics-idling-indicator-exiting" : ""}${isExited ? " lyrics-idling-indicator-exited" : ""}`;
+    const className = `lyrics-idling-indicator lyrics-lyricsContainer-LyricsLine${isActive ? " lyrics-lyricsContainer-LyricsLine-active" : ""}${isPadding ? " lyrics-lyricsContainer-LyricsLine-paddingLine" : ""}${isExiting ? " lyrics-idling-indicator-exiting" : ""}${isExited ? " lyrics-idling-indicator-exited" : ""}${isPaused ? " is-paused" : ""}`;
     const style = {
         "--blur-index": blurIndex,
         "--indicator-delay": `${delay}ms`,
@@ -53,6 +85,8 @@ const IdlingIndicator = react.memo(react.forwardRef(({
     const circleRefs = useRef([null, null, null]);
     const exitAnimsRef = useRef([]);
     const exitTimersRef = useRef([]);
+    const isPausedRef = useRef(isPaused);
+    isPausedRef.current = isPaused;
 
     const cancelExitAnimations = useCallback(() => {
         const timers = exitTimersRef.current;
@@ -77,57 +111,36 @@ const IdlingIndicator = react.memo(react.forwardRef(({
         if (!isExiting || isExited) return;
 
         let active = true;
-        const dotDurationMs = IDLE_RETURN_MS + IDLE_SHRINK_MS;
-        const returnOffset = IDLE_RETURN_MS / dotDurationMs;
         const circles = circleRefs.current;
 
         const startDotExit = (el) => {
             if (!active || !el || typeof el.animate !== "function") return;
             const cs = typeof getComputedStyle === "function" ? getComputedStyle(el) : null;
             const parsedOpacity = cs ? parseFloat(cs.opacity) : NaN;
-            const live = {
-                transform: cs?.transform && cs.transform !== "none" ? cs.transform : "scale(0.7) translateY(0px)",
-                opacity: Number.isFinite(parsedOpacity) ? parsedOpacity : 1,
-                filter: cs?.filter && cs.filter !== "none" ? cs.filter : "brightness(1)",
-                boxShadow: cs?.boxShadow && cs.boxShadow !== "none" ? cs.boxShadow : "0 0 0 rgba(255, 255, 255, 0)",
-            };
+            // Convert computed matrix() into matching scale() translateY() function list so Chromium never falls back
+            // to singular-matrix discrete jumping when shrinking to scale(0)
+            const liveTransform = toMatchableDotTransform(cs?.transform);
+            const liveOpacity = Number.isFinite(parsedOpacity) ? parsedOpacity : 1;
 
-            // Decouple gentle sine size shrink from late-tapering opacity so each dot floats smoothly out while keeping beat readability
             const motionAnim = el.animate(
                 [
                     {
                         offset: 0,
-                        transform: live.transform,
-                        filter: live.filter,
-                        boxShadow: live.boxShadow,
-                        easing: "cubic-bezier(0.33, 1, 0.68, 1)",
-                    },
-                    {
-                        offset: returnOffset,
-                        transform: "scale(0.7) translateY(0px)",
-                        filter: "brightness(1)",
-                        boxShadow: "0 0 0 rgba(255, 255, 255, 0)",
-                        easing: "cubic-bezier(0.37, 0, 0.63, 1)",
+                        transform: liveTransform,
+                        easing: "cubic-bezier(0.45, 0, 0.55, 1)",
                     },
                     {
                         offset: 1,
                         transform: "scale(0) translateY(0px)",
-                        filter: "brightness(1)",
-                        boxShadow: "0 0 0 rgba(255, 255, 255, 0)",
                     },
                 ],
-                { duration: dotDurationMs, fill: "forwards" }
+                { duration: IDLE_SHRINK_MS, fill: "forwards" }
             );
             const opacityAnim = el.animate(
                 [
                     {
                         offset: 0,
-                        opacity: live.opacity,
-                        easing: "cubic-bezier(0.33, 1, 0.68, 1)",
-                    },
-                    {
-                        offset: returnOffset,
-                        opacity: 1,
+                        opacity: liveOpacity,
                         easing: "cubic-bezier(0.5, 0, 0.75, 1)",
                     },
                     {
@@ -135,8 +148,12 @@ const IdlingIndicator = react.memo(react.forwardRef(({
                         opacity: 0,
                     },
                 ],
-                { duration: dotDurationMs, fill: "forwards" }
+                { duration: IDLE_SHRINK_MS, fill: "forwards" }
             );
+            if (isPausedRef.current) {
+                motionAnim.pause?.();
+                opacityAnim.pause?.();
+            }
             exitAnimsRef.current.push(motionAnim, opacityAnim);
         };
 
@@ -156,6 +173,17 @@ const IdlingIndicator = react.memo(react.forwardRef(({
             cancelExitAnimations();
         };
     }, [isExiting, isExited, seekKey, cancelExitAnimations]);
+
+    useEffect(() => {
+        const anims = exitAnimsRef.current;
+        for (let i = 0; i < anims.length; i++) {
+            const anim = anims[i];
+            try {
+                if (isPaused) anim.pause?.();
+                else anim.play?.();
+            } catch (_) {}
+        }
+    }, [isPaused]);
 
     return react.createElement(
         "div",
@@ -207,8 +235,8 @@ const useTrackPosition = (callback, enabled = true) => {
 
         let lastTime = 0;
         const updatePosition = (currentTime) => {
-            // Throttle to ~60fps (16ms) instead of running every frame
-            if (currentTime - lastTime >= 16) {
+            // Allow every 60Hz/90Hz/120Hz vsync frame (8ms gate avoids 15.x ms < 16ms frame-skips)
+            if (currentTime - lastTime >= 8) {
                 callbackRef.current();
                 lastTime = currentTime;
             }
@@ -380,15 +408,30 @@ const attachNextGroupTiming = (tokens) => {
     let needsUpdate = false;
     for (let i = 0; i < tokens.length; i++) {
         const tok = tokens[i];
-        if (tok && /\S/.test(tok.word || "") && !Object.prototype.hasOwnProperty.call(tok, "nextGroupStart")) {
+        if (
+            tok &&
+            /\S/.test(tok.word || "") &&
+            (!Object.prototype.hasOwnProperty.call(tok, "nextGroupStart") ||
+                !Object.prototype.hasOwnProperty.call(tok, "prevWordEnd"))
+        ) {
             needsUpdate = true;
             break;
         }
     }
     if (!needsUpdate) return tokens;
 
+    const prevEnds = new Array(tokens.length).fill(null);
+    let lastWordEnd = null;
+    for (let i = 0; i < tokens.length; i++) {
+        const tok = tokens[i];
+        if (!tok || !/\S/.test(tok.word || "")) continue;
+        prevEnds[i] = lastWordEnd;
+        if (Number.isFinite(tok.wordEnd)) lastWordEnd = tok.wordEnd;
+    }
+
     let activeGroup = null;
     let nextDistinct = null;
+    let nextStart = null;
     const out = new Array(tokens.length);
 
     for (let i = tokens.length - 1; i >= 0; i--) {
@@ -403,9 +446,28 @@ const attachNextGroupTiming = (tokens) => {
             nextDistinct = activeGroup;
             activeGroup = { start: gStart, end: gEnd };
         }
+        const prevWordEnd = prevEnds[i];
+        const nextWordStart = nextStart;
+        if (Number.isFinite(tok.wordStart)) nextStart = tok.wordStart;
         out[i] = nextDistinct
-            ? { ...tok, groupStart: gStart, groupEnd: gEnd, nextGroupStart: nextDistinct.start, nextGroupEnd: nextDistinct.end }
-            : { ...tok, groupStart: gStart, groupEnd: gEnd, nextGroupStart: null, nextGroupEnd: null };
+            ? {
+                  ...tok,
+                  groupStart: gStart,
+                  groupEnd: gEnd,
+                  nextGroupStart: nextDistinct.start,
+                  nextGroupEnd: nextDistinct.end,
+                  prevWordEnd,
+                  nextWordStart,
+              }
+            : {
+                  ...tok,
+                  groupStart: gStart,
+                  groupEnd: gEnd,
+                  nextGroupStart: null,
+                  nextGroupEnd: null,
+                  prevWordEnd,
+                  nextWordStart,
+              };
     }
     return out;
 };
@@ -440,6 +502,73 @@ const annotateWordGroups = (tokens) => {
         i = j + 1;
     }
     return attachNextGroupTiming(out);
+};
+
+const foldWhitespaceTokens = (tokens) => {
+    if (!Array.isArray(tokens) || tokens.length === 0) return tokens;
+
+    const out = [];
+    let leadingWs = "";
+    const MAX_LEGATO_SPACE_MS = 550;
+
+    for (let i = 0; i < tokens.length; i++) {
+        const tok = tokens[i];
+        if (!tok) continue;
+        const text = String(tok.word ?? "");
+        if (/\S/.test(text)) {
+            const copy = { ...tok };
+            if (leadingWs) {
+                copy.word = leadingWs + text;
+                leadingWs = "";
+            }
+            out.push(copy);
+            continue;
+        }
+
+        if (out.length === 0) {
+            leadingWs += text;
+            continue;
+        }
+
+        const prev = out[out.length - 1];
+        prev.word += text;
+
+        let nextVisStart = null;
+        for (let j = i + 1; j < tokens.length; j++) {
+            if (tokens[j] && /\S/.test(String(tokens[j].word ?? ""))) {
+                if (Number.isFinite(tokens[j].wordStart)) nextVisStart = tokens[j].wordStart;
+                break;
+            }
+        }
+
+        const rawWsEnd = Math.max(prev.wordEnd, Number.isFinite(tok.wordEnd) ? tok.wordEnd : prev.wordEnd);
+        const boundedEnd = Number.isFinite(nextVisStart) ? Math.min(rawWsEnd, nextVisStart) : rawWsEnd;
+        const baseEnd = Number.isFinite(prev._baseWordEnd) ? prev._baseWordEnd : prev.wordEnd;
+        if (!Number.isFinite(prev._baseWordEnd)) prev._baseWordEnd = baseEnd;
+
+        const gapFromBase = Math.max(0, boundedEnd - baseEnd);
+        if (gapFromBase > 0) {
+            const extendMs =
+                gapFromBase <= MAX_LEGATO_SPACE_MS
+                    ? gapFromBase
+                    : Math.min(MAX_LEGATO_SPACE_MS, Math.round(gapFromBase * 0.45));
+            const nextEnd = Math.max(prev.wordEnd, baseEnd + extendMs);
+            if (nextEnd > prev.wordEnd) {
+                prev.wordEnd = nextEnd;
+                prev.duration = Math.max(0, prev.wordEnd - prev.wordStart);
+            }
+        }
+    }
+
+    for (let i = 0; i < out.length; i++) {
+        if (Object.prototype.hasOwnProperty.call(out[i], "_baseWordEnd")) {
+            delete out[i]._baseWordEnd;
+        }
+    }
+    if (leadingWs && out.length > 0) {
+        out[0].word = leadingWs + out[0].word;
+    }
+    return out;
 };
 
 const normalizeKaraokeWords = (rawWords, textProp, lineStartTime = 0, lineEndTime) => {
@@ -499,7 +628,7 @@ const normalizeKaraokeWords = (rawWords, textProp, lineStartTime = 0, lineEndTim
         return [{ ...mapped[0], isLineFallback: true }];
     }
 
-    return subdivideSimultaneousTokens(splitMultiWordTokens(mapped));
+    return subdivideSimultaneousTokens(splitMultiWordTokens(foldWhitespaceTokens(mapped)));
 };
 
 const alignSegmentsToTimedTokens = (tokens, segments, useCoreOnly) => {
@@ -715,6 +844,9 @@ const resolveKaraokeDisplayTokens = (tokens, textProp, lineStartTime = 0, lineEn
 };
 
 const KARAOKE_LINE_RELEASE_MS = 340;
+const KARAOKE_EASE_MIN_MS = 300;
+const KARAOKE_EASE_FULL_MS = 520;
+const KARAOKE_BRIDGE_MAX_GAP_MS = 90;
 const KARAOKE_PEAK_LIFT_EM = -0.10;
 const KARAOKE_DEFAULT_BPM = 96;
 const KARAOKE_FULL_PEAK_MIN_MS = 420;
@@ -816,7 +948,8 @@ const computeWordState = (
     groupStart = wordStart,
     groupEnd = wordEnd,
     liftScale = 1,
-    tempoBpm = KARAOKE_DEFAULT_BPM
+    tempoBpm = KARAOKE_DEFAULT_BPM,
+    prevWordEnd = null
 ) => {
     const dur = wordEnd - wordStart;
     let progress;
@@ -826,18 +959,19 @@ const computeWordState = (
         progress = 1;
     } else {
         const rawProgress = (pos - wordStart) / dur;
-        // C1-smooth linear-body -> quadratic ease-out tail: preserves audio attack sync while
-        // decelerating gracefully to 0 velocity at completion instead of stopping abruptly.
-        if (dur >= 115) {
+        // Blend smoothly from constant-velocity linear on fast words (<=220ms) into a gentle
+        // C1 ease-out tail on sustained words (>=400ms), avoiding fast-sprint -> stop stutters.
+        if (dur > KARAOKE_EASE_MIN_MS) {
             const minLinearFraction = glyphCount >= 18 ? 0.78 : 0.56;
             const durWeight = Math.min(1, Math.max(0, (dur - 160) / 620));
             const k = Math.max(minLinearFraction, 0.74 - 0.18 * durWeight);
-            if (rawProgress <= k) {
-                progress = (2 * rawProgress) / (1 + k);
-            } else {
-                const tail = 1 - rawProgress;
-                progress = 1 - (tail * tail) / (1 - k * k);
-            }
+            const easedProgress =
+                rawProgress <= k
+                    ? (2 * rawProgress) / (1 + k)
+                    : 1 - ((1 - rawProgress) * (1 - rawProgress)) / (1 - k * k);
+            const blendT = Math.min(1, Math.max(0, (dur - KARAOKE_EASE_MIN_MS) / (KARAOKE_EASE_FULL_MS - KARAOKE_EASE_MIN_MS)));
+            const easeBlend = blendT * blendT * (3 - 2 * blendT);
+            progress = rawProgress + easeBlend * (easedProgress - rawProgress);
         } else {
             progress = rawProgress;
         }
@@ -845,8 +979,38 @@ const computeWordState = (
 
     // Keep transition feather around ~1-1.5 glyphs so long phrases stay crisp and legible
     const fadePct = Math.min(34, Math.max(6, Math.round(92 / Math.max(2, glyphCount))));
-    const maskEnd = progress * (100 + fadePct);
-    const maskStart = maskEnd - fadePct;
+    const seamGap = Number.isFinite(prevWordEnd) ? wordStart - prevWordEnd : Infinity;
+    const hasPrevBridge = dur > 30 && seamGap <= KARAOKE_BRIDGE_MAX_GAP_MS && seamGap >= -40;
+
+    let maskStart;
+    let maskEnd;
+    if (pos < wordStart) {
+        if (hasPrevBridge) {
+            const clampedGap = Math.max(0, seamGap);
+            const bridgeLeadMs = Math.min(115, Math.max(24, dur * (fadePct / 100) + clampedGap * 0.45));
+            const leadStart = wordStart - bridgeLeadMs;
+            if (pos > leadStart) {
+                const leadRatio = Math.max(0, Math.min(1, (pos - leadStart) / bridgeLeadMs));
+                maskStart = -(1 - leadRatio) * fadePct;
+                maskEnd = leadRatio * fadePct;
+            } else {
+                maskStart = 0;
+                maskEnd = 0;
+            }
+        } else {
+            maskStart = 0;
+            maskEnd = 0;
+        }
+    } else if (dur <= 0 || pos >= wordEnd) {
+        maskStart = 100;
+        maskEnd = 100;
+    } else if (hasPrevBridge) {
+        maskStart = progress * 100;
+        maskEnd = maskStart + fadePct;
+    } else {
+        maskEnd = progress * (100 + fadePct);
+        maskStart = maskEnd - fadePct;
+    }
 
     const gStart = Number.isFinite(groupStart) ? groupStart : wordStart;
     const gEnd = Number.isFinite(groupEnd) ? groupEnd : wordEnd;
@@ -898,8 +1062,8 @@ const computeWordState = (
 
     return {
         progressPct: `${(progress * 100).toFixed(2)}%`,
-        maskStartPct: `${Math.max(0, maskStart).toFixed(2)}%`,
-        maskEndPct: `${Math.min(100, Math.max(0, maskEnd)).toFixed(2)}%`,
+        maskStartPct: `${(pos < wordStart && maskStart < 0 ? maskStart : Math.max(0, maskStart)).toFixed(2)}%`,
+        maskEndPct: `${Math.max(0, maskEnd).toFixed(2)}%`,
         liftEm: `${(Math.abs(liftNum) < 1e-6 ? 0 : liftNum).toFixed(4)}em`,
         scale: "1.0000",
         glowAlpha: "0.000",
@@ -942,7 +1106,8 @@ const getKaraokeTokenAppearance = (token, pos, lineRelease = 0, tempoBpm = KARAO
         groupStart,
         groupEnd,
         liftScale,
-        tempoBpm
+        tempoBpm,
+        token.prevWordEnd ?? null
     );
     const isActiveCurrent = hasVisibleChar && state.isCurrent;
     const isActiveSung = hasVisibleChar && state.isSung;
@@ -1135,7 +1300,7 @@ const renderKaraokeTokens = ({ tokens, pos, nextLineStartTime, keyPrefix = "", w
     return renderKaraokeWordList(readyTokens, pos, lineRelease, lineAlpha, keyPrefix, wordRefs, tempoBpm, isLineActive, isSubLine);
 };
 
-const KaraokeActiveLine = ({ tokens, lineKey, nextLineStartTime, tempoBpm, isLineActive = true, isSubLine = false }) => {
+const KaraokeActiveLine = react.memo(({ tokens, lineKey, nextLineStartTime, tempoBpm, isLineActive = true, isSubLine = false }) => {
     const wordRefs = useRef([]);
     const lastPosRef = useRef(null);
     const settledBucketRef = useRef(null);
@@ -1195,18 +1360,24 @@ const KaraokeActiveLine = ({ tokens, lineKey, nextLineStartTime, tempoBpm, isLin
         syncWords(nextPos);
     }, true);
 
-    return renderKaraokeTokens({
-        tokens,
-        pos: getSyncedPlaybackPosition(),
-        nextLineStartTime,
-        keyPrefix: `${lineKey || 0}-`,
-        wordRefs,
-        fallbackTokens: isLineFallback ? effectiveTokens : null,
-        tempoBpm,
-        isLineActive,
-        isSubLine,
-    });
-};
+    // Freeze React's VDOM structure per line/tokens so activeLineIndex re-renders never
+    // clobber imperative 60fps word CSS vars/classes before useLayoutEffect syncs them.
+    return useMemo(
+        () =>
+            renderKaraokeTokens({
+                tokens,
+                pos: -Infinity,
+                nextLineStartTime,
+                keyPrefix: `${lineKey || 0}-`,
+                wordRefs,
+                fallbackTokens: isLineFallback ? effectiveTokens : null,
+                tempoBpm,
+                isLineActive: false,
+                isSubLine,
+            }),
+        [tokens, isLineFallback, effectiveTokens, lineKey, nextLineStartTime, tempoBpm, isSubLine]
+    );
+});
 
 const getLineEffectiveBpm = (tokens, songBpm) => {
     const baseBpm = clampKaraokeBpm(songBpm);
@@ -1225,7 +1396,7 @@ const getLineEffectiveBpm = (tokens, songBpm) => {
     return Math.round(0.65 * lineBpm + 0.35 * baseBpm);
 };
 
-const KaraokeLine = ({ words, text, isActive, keepSyncAlive = false, isSubLine = false, position, startTime, endTime, nextLineStartTime, tempoBpm }) => {
+const KaraokeLine = react.memo(({ words, text, isActive, keepSyncAlive = false, isSubLine = false, position, startTime, endTime, nextLineStartTime, tempoBpm }) => {
     const { displayTokens, lineTempoBpm } = useMemo(() => {
         const normalized = normalizeKaraokeWords(words, text, startTime, endTime);
         const resolved = resolveKaraokeDisplayTokens(normalized, text, startTime, endTime);
@@ -1265,7 +1436,7 @@ const KaraokeLine = ({ words, text, isActive, keepSyncAlive = false, isSubLine =
         isLineActive: Boolean(isActive),
         isSubLine,
     });
-};
+});
 
 KaraokeLine.normalizeWords = normalizeKaraokeWords;
 KaraokeLine.resolveDisplayTokens = resolveKaraokeDisplayTokens;

@@ -113,6 +113,13 @@ const ProviderLRCLIB = (() => {
 		return scored[0].item;
 	}
 
+	const fetchWithTimeout = (url, timeoutMs = 4500) => {
+		const opts = typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+			? { signal: AbortSignal.timeout(timeoutMs) }
+			: undefined;
+		return fetch(url, opts);
+	};
+
 	async function findLyrics(info) {
 		const baseURL = "https://lrclib.net/api/get";
 		const durr = info.duration / 1000;
@@ -134,7 +141,7 @@ const ProviderLRCLIB = (() => {
 		let exactFallback = null;
 
 		try {
-			const body = await fetch(finalURL);
+			const body = await fetchWithTimeout(finalURL);
 			if (body.status === 200) {
 				const exact = await body.json();
 				if (exact && (exact.syncedLyrics || exact.plainLyrics || exact.instrumental)) {
@@ -149,7 +156,7 @@ const ProviderLRCLIB = (() => {
 		// Fallback 1: search endpoint with title + primary artist (verified title, artist & duration)
 		try {
 			const searchURL = `https://lrclib.net/api/search?q=${encodeURIComponent(`${cleanTitle} ${primaryArtist}`)}`;
-			const searchRes = await fetch(searchURL);
+			const searchRes = await fetchWithTimeout(searchURL);
 			if (searchRes.status === 200) {
 				const best = pickBestMatch(await searchRes.json(), info, cleanTitle, durr);
 				if (best && (!exactFallback || hasWordSync(best))) return best;
@@ -159,7 +166,7 @@ const ProviderLRCLIB = (() => {
 		// Fallback 2: search by track_name alone for Romanized vs CJK script mismatch (strict title + artist/script check)
 		try {
 			const trackSearchURL = `https://lrclib.net/api/search?track_name=${encodeURIComponent(cleanTitle)}`;
-			const trackSearchRes = await fetch(trackSearchURL);
+			const trackSearchRes = await fetchWithTimeout(trackSearchURL);
 			if (trackSearchRes.status === 200) {
 				const best = pickBestMatch(await trackSearchRes.json(), info, cleanTitle, durr, { strictTrackOnly: true });
 				if (best && (!exactFallback || hasWordSync(best))) return best;

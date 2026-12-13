@@ -74,13 +74,16 @@ const ProviderAMLL = (() => {
     return out;
   }
 
-  async function fetchTextWithFallback(relPath) {
+  async function fetchTextWithFallback(relPath, timeoutMs = 6000) {
     const cleanPath = relPath.replace(/^\/+/, "");
     const urls = [`${JSDELIVR_BASE}/${cleanPath}`, `${RAW_GITHUB_BASE}/${cleanPath}`];
 
     for (const url of urls) {
       try {
-        const res = await fetch(url);
+        const opts = typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+          ? { signal: AbortSignal.timeout(timeoutMs) }
+          : undefined;
+        const res = await fetch(url, opts);
         if (res.ok) {
           return await res.text();
         }
@@ -119,13 +122,26 @@ const ProviderAMLL = (() => {
     };
   }
 
+  const INDEX_IDB_KEY = "amll:index_entries:v1";
+  const INDEX_IDB_TTL_MS = 24 * 60 * 60 * 1000;
+
   async function getIndexEntries() {
     if (indexEntriesCache) return indexEntriesCache;
     if (indexLoadPromise) return indexLoadPromise;
 
     indexLoadPromise = (async () => {
       try {
-        const text = await fetchTextWithFallback(INDEX_PATH);
+        if (typeof IDBCache !== "undefined" && typeof IDBCache.get === "function") {
+          try {
+            const cached = await IDBCache.get(INDEX_IDB_KEY);
+            if (Array.isArray(cached) && cached.length > 0) {
+              indexEntriesCache = cached;
+              return cached;
+            }
+          } catch (_) {}
+        }
+
+        const text = await fetchTextWithFallback(INDEX_PATH, 8000);
         if (!text) return null;
 
         const entries = [];
@@ -141,6 +157,9 @@ const ProviderAMLL = (() => {
         }
 
         indexEntriesCache = entries;
+        if (entries.length > 0 && typeof IDBCache !== "undefined" && typeof IDBCache.set === "function") {
+          IDBCache.set(INDEX_IDB_KEY, entries, INDEX_IDB_TTL_MS).catch(() => {});
+        }
         return entries;
       } finally {
         indexLoadPromise = null;
@@ -327,7 +346,10 @@ const ProviderAMLL = (() => {
     };
   }
 
-  return { findLyrics, getMetaValues, findIndexMatch, buildIndexEntry, searchEntries, fetchParsedByEntry };
+  const preloadIndex = () => getIndexEntries().catch(() => null);
+  const isIndexLoaded = () => Boolean(indexEntriesCache);
+
+  return { findLyrics, getMetaValues, findIndexMatch, buildIndexEntry, searchEntries, fetchParsedByEntry, preloadIndex, isIndexLoaded };
 })();
 
 if (typeof module !== "undefined" && module.exports) {

@@ -64,6 +64,10 @@ window.LANG_VI = {
       "label": "Cỡ chữ",
       "desc": "(Hoặc giữ Ctrl + lăn chuột trong màn hình lyrics)"
     },
+    "activeLineScale": {
+      "label": "Tỷ lệ dòng đang hát (%)",
+      "desc": "Độ phóng to của dòng đang hát so với các dòng xung quanh (100% để tắt hiệu ứng)."
+    },
     "fontFamily": {
       "label": "Phông chữ",
       "desc": "Tùy chỉnh phông chữ lời bài hát (để trống để dùng mặc định).",
@@ -85,6 +89,19 @@ window.LANG_VI = {
         "always": "Luôn bật",
         "off": "Tắt (1 cột)"
       }
+    },
+    "artworkControlsMode": {
+      "label": "Thanh & nút điều khiển Artwork",
+      "desc": "Luôn hiện nút phát/âm lượng, tự ẩn và trượt Artwork vào giữa (rê chuột để hiện lại), hoặc chỉ hiện Artwork và tên bài/ca sĩ/album.",
+      "options": {
+        "show": "Luôn hiện đầy đủ",
+        "auto": "Tự ẩn (Rê chuột để hiện lại)",
+        "hide": "Tối giản (Chỉ Artwork & Thông tin)"
+      }
+    },
+    "showProviderCredit": {
+      "label": "Hiển thị nguồn lời bài hát",
+      "desc": "Hiện thông tin nguồn cung cấp lời bài hát và tác giả ở cuối màn hình."
     },
     "fullscreenKey": {
       "label": "Phím tắt Toàn màn hình"
@@ -236,11 +253,11 @@ window.LANG_VI = {
     },
     "uiSwitchOnColor": {
       "label": "Màu công tắc khi bật",
-      "desc": "Màu của nút công tắc tròn khi ở trạng thái kích hoạt."
+      "desc": "Màu của nút gạt bật/tắt khi ở trạng thái kích hoạt."
     },
     "uiSwitchOffColor": {
       "label": "Màu công tắc khi tắt",
-      "desc": "Màu của nút công tắc tròn khi ở trạng thái tắt/không kích hoạt."
+      "desc": "Màu của nút gạt bật/tắt khi ở trạng thái tắt."
     },
     "uiAccentColor": {
       "label": "Màu viền nổi bật (Hover)",

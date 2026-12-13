@@ -331,199 +331,217 @@ const GeminiClient = {
         return { cleaned: s, reasoningContent: collected.join("\n\n") };
     },
 
-    extractGeminiJson(text) {
+    extractGeminiJson(text, options = {}) {
+        const responseMode = options?.responseMode || "prompt";
+        const expectedLineCount = Number(options?.expectedLineCount) || 0;
         let raw = String(text || "").trim();
         raw = raw.replace(/```[a-z]*\n?/gim, "").replace(/```/g, "").trim();
 
-        // Priority 0: Parse compact tag format (e.g., <1>content</1>, ＜1＞content＜/1＞, 【1】content【/1】, ＜１＞content＜／１＞)
-        // Using a robust scan-based parser supporting half-width and full-width bracket tags and digits
-        const tagRegex = /[<＜【［]([0-9０-９]+)[>＞】］]/g;
-        let match;
-        const tags = [];
-        while ((match = tagRegex.exec(raw)) !== null) {
-            const normalizedNumStr = match[1].replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 65248));
-            tags.push({
-                number: parseInt(normalizedNumStr, 10),
-                rawNumber: match[1],
-                index: match.index,
-                length: match[0].length
-            });
-        }
+        const tryParseCompactTags = () => {
+            // Compact tag format (e.g., <1>content</1>, ＜1＞content＜/1＞, 【1】content【/1】, ＜１＞content＜／１＞)
+            const tagRegex = /[<＜【［]([0-9０-９]+)[>＞】］]/g;
+            let match;
+            const tags = [];
+            while ((match = tagRegex.exec(raw)) !== null) {
+                const normalizedNumStr = match[1].replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 65248));
+                tags.push({
+                    number: parseInt(normalizedNumStr, 10),
+                    rawNumber: match[1],
+                    index: match.index,
+                    length: match[0].length
+                });
+            }
+            if (tags.length === 0) return null;
 
-        if (tags.length > 0) {
             const result = [];
             for (let i = 0; i < tags.length; i++) {
                 const currentTag = tags[i];
                 const startPos = currentTag.index + currentTag.length;
                 const endPos = (i + 1 < tags.length) ? tags[i + 1].index : raw.length;
-                
                 let content = raw.substring(startPos, endPos);
-                
-                // Look for standard or full-width closing tag </number>, ＜/number＞, 【/number】, ＜／１＞, etc.
+
                 const fullWidthNum = String(currentTag.number).replace(/[0-9]/g, ch => String.fromCharCode(ch.charCodeAt(0) + 65248));
                 const closingTagRe = new RegExp(`[<＜【［][\\/／](?:${currentTag.number}|${fullWidthNum})[>＞】］]?`, 'i');
                 const closeMatch = content.match(closingTagRe);
                 if (closeMatch && closeMatch.index !== undefined) {
                     content = content.substring(0, closeMatch.index);
                 }
-                
-                // Cleanup helper regexes for any remaining garbage at the end
-                // 1. If model used opening tag as closing tag: <number>, ＜number＞, 【number】, ［number］, ＜１＞
+
                 const openingReg = new RegExp(`[<＜【［](?:${currentTag.number}|${fullWidthNum})[>＞】］]\\s*$`, 'i');
                 content = content.replace(openingReg, '');
-                
-                // 2. Generic malformed closing tag like </, ＜／, 【/, ［/ with optional digits (half or full-width)
                 content = content.replace(/[<＜【［][\/／][0-9０-９]*[>＞】］]?[ \t]*$/, '');
-                
+
                 const trimmed = content.trim();
                 const targetIdx = currentTag.number - 1;
                 if (targetIdx >= 0 && (result[targetIdx] === undefined || trimmed !== '')) {
                     result[targetIdx] = trimmed;
                 }
             }
-
-            // Fill any gaps with empty strings
             for (let i = 0; i < result.length; i++) {
                 if (result[i] === undefined) result[i] = '';
             }
+            if (result.length === 0) return null;
+            return { translation: result, vi: result, phonetic: result.join('\n'), via: "Robust Compact Tags" };
+        };
 
-            if (result.length > 0) {
-                console.log(`[Lyrics+] Parsed ${result.length} lines via Robust Compact Tags`);
-                return { translation: result, vi: result, phonetic: result.join('\n') };
-            }
-        }
-
-        // Priority 1: Parse numbered list format (e.g., "1. line1\n2. line2", "１. line1\n２. line2")
-        const hasNumberedLines = /^[0-9０-９]+\.\s*/m.test(raw);
-        if (hasNumberedLines) {
+        const tryParseNumberedList = () => {
+            if (!/^[0-9０-９]+\.\s*/m.test(raw)) return null;
             const result = [];
             const lines = raw.split('\n');
-            
             for (const line of lines) {
                 const match = line.match(/^([0-9０-９]+)\.\s*(.*)/s);
                 if (match) {
                     const normalizedNumStr = match[1].replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 65248));
                     const idx = parseInt(normalizedNumStr, 10) - 1;
-                    // Handle empty lines (e.g., "5. " or "5.")
                     if (idx >= 0) {
                         result[idx] = match[2].trim();
                     }
                 }
             }
-            
-            // Fill any gaps with empty strings
             for (let i = 0; i < result.length; i++) {
                 if (result[i] === undefined) result[i] = '';
             }
-            
-            if (result.length > 0) {
-                console.log(`[Lyrics+] Parsed ${result.length} lines via Numbered List`);
-                return { translation: result, vi: result, phonetic: result.join('\n') };
-            }
-        }
+            if (result.length === 0) return null;
+            return { translation: result, vi: result, phonetic: result.join('\n'), via: "Numbered List" };
+        };
 
-        // Priority 2: Try JSON (array OR object with array-valued field).
-        // Models sometimes return {"translations": [...]}, {"phonetics": [...]}, {"lines": [...]}
-        // even when prompted for tags — handle that without leaking JSON syntax to the user.
-        function safeParse(s) { try { return JSON.parse(s); } catch { return null; } }
-        function extractArray(obj) {
-            if (!obj || typeof obj !== "object") return null;
-            if (Array.isArray(obj)) return obj;
-            // Prefer well-known keys
-            const preferred = ["translations", "phonetics", "vi", "lines", "result", "results", "output"];
-            for (const k of preferred) {
-                if (Array.isArray(obj[k])) return obj[k];
-            }
-            // Fallback: any string-array value on the object
-            for (const k of Object.keys(obj)) {
-                const v = obj[k];
-                if (Array.isArray(v) && v.every(x => typeof x === "string")) return v;
-            }
-            return null;
-        }
-
-        let parsed = safeParse(raw);
-        let arr = extractArray(parsed);
-
-        const sliceJson = (text, openCh, closeCh) => {
-            const start = text.indexOf(openCh);
-            if (start === -1) return null;
-            let depth = 0, inStr = false, esc = false;
-            for (let i = start; i < text.length; i++) {
-                const c = text[i];
-                if (inStr) {
-                    if (esc) { esc = false; continue; }
-                    if (c === "\\") { esc = true; continue; }
-                    if (c === '"') inStr = false;
-                    continue;
+        const tryParseJson = () => {
+            const safeParse = (s) => { try { return JSON.parse(s); } catch { return null; } };
+            const extractArray = (obj) => {
+                if (!obj || typeof obj !== "object") return null;
+                if (Array.isArray(obj)) return obj;
+                const preferred = ["translations", "phonetics", "vi", "lines", "result", "results", "output"];
+                for (const k of preferred) {
+                    if (Array.isArray(obj[k])) return obj[k];
                 }
-                if (c === '"') { inStr = true; continue; }
-                if (c === openCh) depth++;
-                else if (c === closeCh) { depth--; if (depth === 0) return text.slice(start, i + 1); }
+                for (const k of Object.keys(obj)) {
+                    const v = obj[k];
+                    if (Array.isArray(v) && v.every(x => typeof x === "string")) return v;
+                }
+                return null;
+            };
+            const sliceAllJson = (src, openCh, closeCh) => {
+                const slices = [];
+                let searchFrom = 0;
+                while (searchFrom < src.length) {
+                    const start = src.indexOf(openCh, searchFrom);
+                    if (start === -1) break;
+                    let depth = 0, inStr = false, esc = false, endIdx = -1;
+                    for (let i = start; i < src.length; i++) {
+                        const c = src[i];
+                        if (inStr) {
+                            if (esc) { esc = false; continue; }
+                            if (c === "\\") { esc = true; continue; }
+                            if (c === '"') inStr = false;
+                            continue;
+                        }
+                        if (c === '"') { inStr = true; continue; }
+                        if (c === openCh) depth++;
+                        else if (c === closeCh) {
+                            depth--;
+                            if (depth === 0) { endIdx = i; break; }
+                        }
+                    }
+                    if (endIdx !== -1) {
+                        slices.push(src.slice(start, endIdx + 1));
+                        searchFrom = endIdx + 1;
+                    } else {
+                        break;
+                    }
+                }
+                return slices;
+            };
+
+            const pickBestArr = (candidates) => {
+                let best = null;
+                for (const cand of candidates) {
+                    if (!Array.isArray(cand) || cand.length === 0) continue;
+                    if (!best || cand.length > best.length) best = cand;
+                }
+                return best;
+            };
+
+            let arr = extractArray(safeParse(raw));
+            if (!arr) {
+                const objArrs = sliceAllJson(raw, "{", "}").map((s) => extractArray(safeParse(s)));
+                const listArrs = sliceAllJson(raw, "[", "]").map((s) => extractArray(safeParse(s)));
+                arr = pickBestArr([...objArrs, ...listArrs]);
+            }
+            if (!arr) {
+                const repaired = this.repairTruncatedJson(raw);
+                arr = extractArray(safeParse(repaired));
+                if (!arr) {
+                    const objArrs = sliceAllJson(repaired, "{", "}").map((s) => extractArray(safeParse(s)));
+                    const listArrs = sliceAllJson(repaired, "[", "]").map((s) => extractArray(safeParse(s)));
+                    arr = pickBestArr([...objArrs, ...listArrs]);
+                }
+            }
+            if (Array.isArray(arr) && arr.length > 0) {
+                const stringArr = arr.map(x => (x == null ? "" : String(x)));
+                return { translation: stringArr, vi: stringArr, phonetic: stringArr.join('\n'), via: "JSON" };
+            }
+
+            if (raw.includes('[') || raw.includes('{')) {
+                const stringPattern = /"((?:[^"\\]|\\.)*)"/g;
+                const matches = [...raw.matchAll(stringPattern)];
+                if (matches.length > 0) {
+                    const stringArr = [];
+                    for (const match of matches) {
+                        const str = match[1];
+                        const postIndex = match.index + match[0].length;
+                        const postText = raw.slice(postIndex, postIndex + 10);
+                        if (!/^\s*:/.test(postText)) {
+                            try {
+                                stringArr.push(JSON.parse(`"${str}"`));
+                            } catch {
+                                stringArr.push(str.replace(/\\"/g, '"').replace(/\\\\/g, '\\'));
+                            }
+                        }
+                    }
+                    if (stringArr.length > 0) {
+                        return { translation: stringArr, vi: stringArr, phonetic: stringArr.join('\n'), via: "malformed JSON via regex" };
+                    }
+                }
             }
             return null;
         };
 
-        // Bracket-balanced object/array slice (handles strings + escapes, ignores brackets inside quotes).
-        // Used when raw has prose around the JSON (e.g. "Here is the output: {...}").
-        if (!arr) {
-            // Try object first (more common from Gemini structured output), then array
-            const objSlice = sliceJson(raw, "{", "}");
-            if (objSlice) arr = extractArray(safeParse(objSlice));
-            if (!arr) {
-                const arrSlice = sliceJson(raw, "[", "]");
-                const slicedParsed = safeParse(arrSlice || "");
-                arr = extractArray(slicedParsed);
+        const isSufficient = (cand) => Boolean(cand && (!expectedLineCount || cand.translation.length >= Math.floor(expectedLineCount * 0.5)));
+
+        const pickBestCandidate = (candidates) => {
+            let best = null;
+            for (const cand of candidates) {
+                if (!cand || !cand.translation?.length) continue;
+                if (!best || cand.translation.length > best.translation.length) best = cand;
             }
-        }
+            return best;
+        };
 
-        // FALLBACK: Self-healing JSON Repair for truncated content
-        if (!arr) {
-            const repaired = this.repairTruncatedJson(raw);
-            parsed = safeParse(repaired);
-            arr = extractArray(parsed);
-            if (!arr) {
-                const objSlice = sliceJson(repaired, "{", "}");
-                if (objSlice) arr = extractArray(safeParse(objSlice));
-                if (!arr) {
-                    const arrSlice = sliceJson(repaired, "[", "]");
-                    const slicedParsed = safeParse(arrSlice || "");
-                    arr = extractArray(slicedParsed);
-                }
+        if (responseMode === "json_schema") {
+            const jsonRes = tryParseJson();
+            if (isSufficient(jsonRes)) {
+                console.log(`[Lyrics+] Parsed ${jsonRes.translation.length} lines via ${jsonRes.via}`);
+                return { translation: jsonRes.translation, vi: jsonRes.vi, phonetic: jsonRes.phonetic };
             }
-        }
-
-        if (Array.isArray(arr)) {
-            console.log(`[Lyrics+] Parsed ${arr.length} lines via JSON`);
-            const stringArr = arr.map(x => (x == null ? "" : String(x)));
-            return { translation: stringArr, vi: stringArr, phonetic: stringArr.join('\n') };
-        }
-
-        // Priority 2.5: Regex JSON Recovery (if JSON parsing failed but response contains JSON structures)
-        if (!arr && (raw.includes('[') || raw.includes('{'))) {
-            const stringPattern = /"((?:[^"\\]|\\.)*)"/g;
-            const matches = [...raw.matchAll(stringPattern)];
-            if (matches.length > 0) {
-                const stringArr = [];
-                for (const match of matches) {
-                    const str = match[1];
-                    // Check if this string is followed by a colon (i.e. is a key like "translations":)
-                    const postIndex = match.index + match[0].length;
-                    const postText = raw.slice(postIndex, postIndex + 10);
-                    const isKey = /^\s*:/.test(postText);
-                    if (!isKey) {
-                        try {
-                            stringArr.push(JSON.parse(`"${str}"`));
-                        } catch {
-                            // Manual unescape fallback
-                            stringArr.push(str.replace(/\\"/g, '"').replace(/\\\\/g, '\\'));
-                        }
-                    }
-                }
-                if (stringArr.length > 0) {
-                    console.log(`[Lyrics+] Recovered ${stringArr.length} lines from malformed JSON via regex`);
-                    return { translation: stringArr, vi: stringArr, phonetic: stringArr.join('\n') };
-                }
+            const tagRes = tryParseCompactTags();
+            const numRes = tryParseNumberedList();
+            const best = pickBestCandidate([jsonRes, tagRes, numRes]);
+            if (best) {
+                console.log(`[Lyrics+] Parsed ${best.translation.length} lines via ${best.via}`);
+                return { translation: best.translation, vi: best.vi, phonetic: best.phonetic };
+            }
+        } else {
+            const tagRes = tryParseCompactTags();
+            if (isSufficient(tagRes)) {
+                console.log(`[Lyrics+] Parsed ${tagRes.translation.length} lines via ${tagRes.via}`);
+                return { translation: tagRes.translation, vi: tagRes.vi, phonetic: tagRes.phonetic };
+            }
+            const jsonRes = tryParseJson();
+            const numRes = tryParseNumberedList();
+            const best = pickBestCandidate([tagRes, jsonRes, numRes]);
+            if (best) {
+                console.log(`[Lyrics+] Parsed ${best.translation.length} lines via ${best.via}`);
+                return { translation: best.translation, vi: best.vi, phonetic: best.phonetic };
             }
         }
 
@@ -1283,6 +1301,7 @@ const GeminiClient = {
             const isFormatError = !error.status && /Format validation|JSON format|parse|Empty response/i.test(errorMsg);
             if (isFormatError && !_isRetry && error.name !== 'AbortError') {
                 console.log('[Lyrics+] Retrying with fallback minimal prompt...');
+                await new Promise((r) => setTimeout(r, 600));
                 return this.callGemini({
                     apiKey, artist, title, text,
                     styleKey, pronounKey,
@@ -1394,17 +1413,9 @@ const GeminiClient = {
 
         let result;
         if (responseMode === "json_schema") {
-            // JSON-Schema mode: model SHOULD return clean JSON, but reality bites:
-            //   - Some endpoints wrap in ```json fences
-            //   - Some prepend prose ("Here is the translation: {...}")
-            //   - Truncation mid-array on long songs leaves trailing garbage
-            // Always route through extractGeminiJson — its bracket-balanced slicer + object-key
-            // extraction handles all of the above cleanly. Falls back to tag/numbered parsing if
-            // the model ignored the JSON instruction entirely (e.g. Gemma without strict mode).
-            result = this.extractGeminiJson(parseSource);
+            result = this.extractGeminiJson(parseSource, { responseMode, expectedLineCount: lineCount });
         } else {
-            // Prompt Engineering: parse compact tags / numbered list / JSON / line split
-            result = this.extractGeminiJson(parseSource);
+            result = this.extractGeminiJson(parseSource, { responseMode, expectedLineCount: lineCount });
         }
 
         const duration = Date.now() - startTime;
