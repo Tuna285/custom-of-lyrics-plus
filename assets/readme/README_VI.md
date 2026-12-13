@@ -7,11 +7,11 @@
 
 
 
-<img width="800" height="800" alt="image" src="https://github.com/user-attachments/assets/32e85501-567d-4896-a7e4-bb4b098a30a6" />
+<img width="720" height="720" alt="Lyric Plus Translate Preview" src="../preview.gif" />
 
 ---
 
-> Phiên bản tùy chỉnh của **Lyrics Plus** dành cho Spicetify, tập trung vào dịch lời bài hát chất lượng cao bằng Google Gemini API, hỗ trợ đa ngôn ngữ, phiên âm Romaji/Furigana và video nền động.
+> Phiên bản **Lyrics Plus** tùy chỉnh cho Spicetify với karaoke từng chữ, cột artwork tách đôi, nền shader WebGL và video YouTube, phiên âm (Furigana, Romaji, Romaja, Pinyin) cùng dịch lời bằng Google Gemini API.
 
 > [!NOTE]
 > **Hỗ trợ dịch 9 ngôn ngữ:** Tiếng Việt (`vi`), English (`en`), 日本語 (`ja`), 한국어 (`ko`), 中文 (`zh`), Українська (`uk`), Español (`es`), Bahasa Indonesia (`id`), và ภาษาไทย (`th`).
@@ -20,37 +20,40 @@
 
 ## Tính năng chính
 
-### 1. Dịch lời bài hát với Google Gemini API
+### 1. Karaoke Từng Chữ, Cột Artwork & Nền Kawarp
 
-Sử dụng Google Gemini API (hoặc mọi endpoint tương thích OpenAI) để dịch lời bài hát tự nhiên và chính xác.
+- **Karaoke theo âm tiết & AMLL-TTML-DB**: Hỗ trợ timing từng chữ từ AMLL (`TTML`), `lrc.red` (`Lyricsfile`, TTML, LRC), Musixmatch richsync, LRCLIB và Enhanced LRC local, tự động ưu tiên Karaoke > Synced theo dòng > Unsynced.
+- **Mask quét 60fps, Furigana & Duet**: Dùng alpha mask CSS tương thích chữ Nhật `<ruby>` Furigana, nối mượt khi hát nhanh liên tiếp giữa các từ, nhận diện `ttm:agent` và lời hát bè trong ngoặc để căn hai bên kèm nhãn ca sĩ.
+- **Cuộn lò xo & Bộ đếm nhịp**: Bố cục 1 cột dễ đọc với hiệu ứng mờ 2 đầu, cuộn tự do tự bắt nhịp lại, làm mờ 3 tầng và bộ đếm nhịp khi nghỉ nhạc.
+- **Cột Artwork & 3 chế độ điều khiển**: Tùy chọn `Luôn bật` (mặc định), `Tự động`, `Tắt` cùng nút bật/tắt nhanh dưới góc phải; link bấm tới bài hát, nghệ sĩ, album, nút thích, thanh tua, âm lượng và 3 chế độ điều khiển (`Tự ẩn khi không hover`, `Luôn hiện`, `Tối giản`).
+- **Nền động Kawarp WebGL2**: Tạo hiệu ứng Dual Kawase blur, FBM warp và khử banding IGN từ ảnh bìa bài hát, chỉnh bằng thanh trượt hoặc nhập số trực tiếp trong Cài đặt -> Nền (tự nhường cho Video Background khi bật).
 
-- **Hỗ trợ 9 ngôn ngữ dịch** — Dịch sang Tiếng Việt, Tiếng Anh, Tiếng Nhật, Tiếng Hàn, Tiếng Trung, Tiếng Ukraina, Tiếng Tây Ban Nha, Tiếng Indonesia hoặc Tiếng Thái với prompt tinh chỉnh theo ngữ cảnh văn hóa từng ngôn ngữ.
-- **Model có sẵn** — Chọn nhanh các model Gemini & Gemma (`gemini-4-hydrogen`, `gemini-3.8-flash`–`3.5-flash`, `gemma-4-26b-a4b-it`, `gemma-4-31b-it`) hoặc nhập model tùy ý.
-- **Hai chế độ hiển thị đồng thời** — Furigana (Nhật `<ruby>`), Romaji (Nhật), Romaja (Hàn), Pinyin (Trung) + dịch thuật AI theo ngôn ngữ lựa chọn.
-- **Translation Style** — 6 phong cách dịch (Tự động / Thơ-Lãng mạn / Tuổi trẻ-Anime / Mạnh mẽ-Rap / Cổ điển / Sát nghĩa) phù hợp với mood bài hát.
-- **Khóa Pronoun** — 9 cặp đại từ tiếng Việt (Tự động, Anh-Em, Tớ-Cậu, Tao-Mày, ...) giữ giọng dịch nhất quán suốt bài.
-- **Multi-Key API** — Thêm nhiều API key (miễn phí từ [Google AI Studio](https://aistudio.google.com/)) tự động xoay vòng và đổi key khi hết hạn mức.
-- **Xem AI Reasoning real-time** — Cửa sổ stream trực tiếp quá trình suy nghĩ của model với mức suy luận (`off`, `low`, `medium`, `high`).
-- **Pre-translation** — Tự động dịch sẵn bài kế tiếp ở nền trước khi phát, có thể chỉnh thời gian.
-- **Định dạng response** — Chọn Prompt Engineering (mọi model) hoặc JSON Schema.
+### 2. Dịch lời bài hát với Google Gemini API
+
+Sử dụng Google Gemini API (hoặc mọi endpoint tương thích OpenAI) để dịch lời bài hát tự nhiên và sát ngữ cảnh.
+
+- **Hỗ trợ 9 ngôn ngữ dịch**: Dịch sang Tiếng Việt, Tiếng Anh, Tiếng Nhật, Tiếng Hàn, Tiếng Trung, Tiếng Ukraina, Tiếng Tây Ban Nha, Tiếng Indonesia hoặc Tiếng Thái.
+- **Model có sẵn**: Chọn nhanh các model Gemini & Gemma (`gemini-4-hydrogen`, `gemini-3.8-flash`–`3.5-flash`, `gemma-4-26b-a4b-it`, `gemma-4-31b-it`) hoặc nhập model tùy ý.
+- **Hai chế độ hiển thị đồng thời**: Furigana (Nhật `<ruby>`), Romaji (Nhật), Romaja (Hàn), Pinyin (Trung) và bản dịch AI theo ngôn ngữ lựa chọn.
+- **Phong cách dịch & Khóa Pronoun**: 6 phong cách (Tự động, Thơ-Lãng mạn, Tuổi trẻ-Anime, Mạnh mẽ-Rap, Cổ điển, Sát nghĩa) cùng 9 cặp đại từ tiếng Việt giữ giọng dịch nhất quán suốt bài.
+- **Multi-Key Rotation, AI Reasoning & Pre-translation**: Thêm nhiều API key miễn phí từ [Google AI Studio](https://aistudio.google.com/) để tự xoay vòng và dự phòng khi hết quota, xem AI suy luận real-time (`off`, `low`, `medium`, `high`), dịch sẵn bài kế tiếp ở nền và chọn Prompt Engineering hoặc JSON Schema.
 
 | Japanese → Romaji | Korean → Romaja | Chinese → Pinyin |
 | ----------------- | --------------- | ---------------- |
 |<img width="1919" height="1019" alt="image" src="https://github.com/user-attachments/assets/e9b7f1f5-0c3c-474d-8fe1-8e2e37552bfb" />|<img width="1919" height="1018" alt="image" src="https://github.com/user-attachments/assets/e8b56a5e-621e-420f-be68-ffc69e3236c1" />|<img width="1919" height="1019" alt="image" src="https://github.com/user-attachments/assets/a9e36436-9027-4fbe-a31d-2ffc27d97574" />|
 
-### 2. Nền video động
+### 3. Nền video động
 
-
-Tự động lấy MV YouTube làm nền động cho trang lyrics. Hỗ trợ tự bỏ qua quảng cáo, chế độ Cinema toàn màn hình cùng tùy chỉnh scale, dim, blur — kết hợp đẹp với chế độ trong suốt và mọi theme Spicetify.
+Tự động lấy MV YouTube làm nền động cho trang lyrics, tự bỏ qua quảng cáo, hỗ trợ chế độ Cinema toàn màn hình cùng tùy chỉnh phóng to, làm tối và làm mờ để kết hợp với nền trong suốt và mọi theme Spicetify.
 
 <img width="1919" height="958" alt="image" src="https://github.com/user-attachments/assets/51520969-7a8f-44e5-bf70-3262e9d658c7" />
 
-### 3. Lyrics Studio Editor, Sao lưu & Nguồn lời đa dạng
+### 4. Lyrics Studio Editor, Sao lưu & Nguồn lời đa dạng
 
-- **Menu chuột phải & Studio Editor** — Chuột phải vào bất kỳ dòng lời nào để sửa nhanh tại chỗ, sao chép theo phạm vi (1 câu hoặc cả bài: lời gốc, bản dịch, song ngữ, hoặc LRC đã lọc tag ruby), hoặc mở Studio Editor chỉnh timestamp, lời gốc, phiên âm và bản dịch.
-- **Unified Storage & Sao lưu cá nhân** — Các chỉnh sửa thủ công, độ trễ theo bài và đại từ riêng được tách khỏi cache tạm để không bị mất khi xóa cache hay update; hỗ trợ Export / Import / Reset JSON trong Cài đặt.
-- **Đa nguồn lời & Tìm kiếm thủ công** — Hỗ trợ Spotify, Musixmatch, `lrc.red` (`Lyricsfile`), LRCLIB, NetEase, Local, kèm hộp thoại tìm lời thủ công đa nguồn.
-- **Giao diện hiện đại** — Nền trong suốt hài hòa theme Spicetify, tự ẩn nút điều khiển khi không rê chuột, tùy chỉnh màu UI/nút bấm và giao diện đa ngôn ngữ (Tiếng Việt, English, 日本語, 한국어, 中文（简体）).
+- **Menu chuột phải & Studio Editor**: Chuột phải vào bất kỳ dòng lời nào để sửa nhanh tại chỗ, sao chép theo phạm vi (1 câu hoặc cả bài: lời gốc, bản dịch, song ngữ, hoặc LRC đã lọc tag ruby), hoặc mở Studio Editor giữ nguyên timing từng chữ khi sửa lời và hỗ trợ cú pháp `Kanji[kana]` cho Furigana.
+- **Unified Storage & Sao lưu cá nhân**: Các chỉnh sửa thủ công, độ trễ theo bài và đại từ riêng được tách khỏi cache tạm để không bị mất khi xóa cache hay update; hỗ trợ Export / Import / Reset JSON trong Cài đặt.
+- **Đa nguồn lời & Tìm kiếm thủ công**: Hỗ trợ AMLL TTML, Spotify, Musixmatch, `lrc.red` (`Lyricsfile`), LRCLIB, NetEase, Local, kèm hộp thoại tìm lời thủ công đa nguồn hiển thị rõ Karaoke hay Synced.
+- **Tùy biến giao diện**: Phóng to câu đang hát (`100%–135%`), nền trong suốt hài hòa theme Spicetify, ẩn/hiện dòng ghi nguồn, tùy chỉnh màu UI/nút bấm và 5 ngôn ngữ giao diện (Tiếng Việt, English, 日本語, 한국어, 中文（简体）).
 
 ---
 
@@ -82,7 +85,7 @@ iwr -useb https://raw.githubusercontent.com/Tuna285/custom-of-lyrics-plus/main/u
 
 1. Tải về và giải nén repository này
 2. Sao chép thư mục `lyrics-plus` vào thư mục CustomApps của Spicetify:
-   - **Windows:** `%LocalAppData%\spicetify\CustomApps`
+   - **Windows:** `%AppData%\spicetify\CustomApps`
    - **MacOS/Linux:** `~/.config/spicetify/CustomApps`
 
 <img width="498" height="367" alt="image" src="https://github.com/user-attachments/assets/31a5b810-ee06-447d-91f4-1e463a601dee" />
@@ -111,7 +114,7 @@ iwr -useb https://raw.githubusercontent.com/Tuna285/custom-of-lyrics-plus/main/u
 
 ## Ngôn ngữ hỗ trợ
 
-### Chế độ Local (Kuromoji, Aromanize, OpenCC)
+### Chế độ Local (Kuroshiro, Koroman, OpenCC, pinyin-pro)
 
 | Ngôn ngữ gốc      | Kiểu hiển thị 1                 | Kiểu hiển thị 2 |
 | ----------------- | ------------------------------- | --------------- |
@@ -135,8 +138,9 @@ iwr -useb https://raw.githubusercontent.com/Tuna285/custom-of-lyrics-plus/main/u
 ## Credits
 
 - Bản gốc [lyrics-plus](https://github.com/spicetify/cli/tree/main/CustomApps/lyrics-plus) bởi nhóm Spicetify
+- Kho lời TTML từng chữ: [AMLL-TTML-DB](https://github.com/amll-dev/amll-ttml-db)
 - Dịch thuật: [Google Gemini API](https://aistudio.google.com/)
-- Phiên âm: [Kuroshiro](https://github.com/hexenq/kuroshiro), [Aromanize](https://github.com/fujaru/aromanize-js), [OpenCC](https://github.com/BYVoid/OpenCC)
+- Phiên âm & Chuyển đổi: [Kuroshiro](https://github.com/hexenq/kuroshiro), [Koroman](https://github.com/gerosyab/koroman), [OpenCC](https://github.com/BYVoid/OpenCC), [pinyin-pro](https://github.com/zh-lx/pinyin-pro)
 
 ---
 

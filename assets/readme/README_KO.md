@@ -7,11 +7,11 @@
 
 
 
-<img width="800" height="800" alt="image" src="https://github.com/user-attachments/assets/32e85501-567d-4896-a7e4-bb4b098a30a6" />
+<img width="720" height="720" alt="Lyric Plus Translate Preview" src="../preview.gif" />
 
 ---
 
-> Spicetify를 위한 **Lyrics Plus** 커스텀 버전으로, 고품질 가사 번역, 발음 로마자/후리가나 표기, 비디오 배경에 중점을 두고 재구성되었습니다. Google Gemini API에 연결하여 자연스럽고 정확하게 가사를 번역합니다.
+> Spicetify를 위한 **Lyrics Plus** 커스텀 빌드입니다. 단어 단위 가라오케, 분할 아트워크 패널, Kawarp WebGL 및 YouTube 비디오 배경, 발음 표기(후리가나, 로마자, 병음), Google Gemini 가사 번역을 지원합니다.
 
 > [!NOTE]
 > **9개 대상 언어 번역 지원:** 베트남어 (`vi`), 영어 (`en`), 일본어 (`ja`), 한국어 (`ko`), 중국어 (`zh`), 우크라이나어 (`uk`), 스페인어 (`es`), 인도네시아어 (`id`), 태국어 (`th`).
@@ -20,7 +20,15 @@
 
 ## 주요 기능
 
-### 1. Google Gemini API를 이용한 가사 번역
+### 1. 단어 단위 가라오케, 분할 아트워크 & Kawarp 배경
+
+- **단어 단위 가라오케 & AMLL-TTML-DB**: AMLL (`TTML`), `lrc.red` (`Lyricsfile`, TTML, LRC), Musixmatch richsync, LRCLIB, 로컬 Enhanced LRC에서 단어 타이밍 가사를 불러오며, 가라오케 > 줄 동기화 > 비동기 순으로 자동 우선 선택합니다.
+- **알파 마스크 스위프, 후리가나 & 듀엣**: 일본어 `<ruby>` 후리가나와 호환되는 60fps CSS 알파 마스크 스위프, 연속 빠른 단어 브리지, `ttm:agent` 듀엣 좌우 배치 및 백킹 보컬 정렬을 지원합니다.
+- **스프링 스크롤 & 비트 인디케이터**: 양끝 페이드 마스크가 적용된 단일 열 레이아웃, 수동 스크롤 후 자동 복귀, 3단계 블러, 일시정지/탐색 동기화 비트 인디케이터를 제공합니다.
+- **분할 아트워크 패널 & 컨트롤 모드**: 2열 분할 레이아웃(`항상 켜기` 기본값, `자동`, `끄기` 및 툴바 전환 버튼)에서 곡/아티스트/앨범 링크, 좋아요, 탐색 바, 볼륨 슬라이더와 3가지 표시 모드(`자동 숨김`, `항상 표시`, `미니멀`)를 지원합니다.
+- **Kawarp WebGL2 배경**: 앨범 아트에서 생성되는 Dual Kawase 블러, FBM 워프, IGN 디더링 배경과 설정 내 슬라이더 및 숫자 직접 입력을 지원합니다(비디오 배경 활성 시 자동 양보).
+
+### 2. Google Gemini API를 이용한 가사 번역
 
 Google Gemini API(또는 OpenAI 호환 엔드포인트)에 연결하여 자연스럽고 정확하게 가사를 번역합니다.
 
@@ -38,18 +46,18 @@ Google Gemini API(또는 OpenAI 호환 엔드포인트)에 연결하여 자연�
 | ----------------- | --------------- | ---------------- |
 |<img width="1919" height="1019" alt="image" src="https://github.com/user-attachments/assets/e9b7f1f5-0c3c-474d-8fe1-8e2e37552bfb" />|<img width="1919" height="1018" alt="image" src="https://github.com/user-attachments/assets/e8b56a5e-621e-420f-be68-ffc69e3236c1" />|<img width="1919" height="1019" alt="image" src="https://github.com/user-attachments/assets/a9e36436-9027-4fbe-a31d-2ffc27d97574" />|
 
-### 2. 비디오 배경
+### 3. 비디오 배경
 
 가사 페이지를 위한 YouTube 뮤직비디오 애니메이션 배경. 비디오 광고 자동 건너뛰기, 전체 창 시네마 모드 지원(크기, 밝기, 블러 조정 가능).
 
 <img width="1919" height="958" alt="image" src="https://github.com/user-attachments/assets/51520969-7a8f-44e5-bf70-3262e9d658c7" />
 
-### 3. 가사 스튜디오 에디터, 백업 및 다중 소스
+### 4. 가사 스튜디오 에디터, 백업 및 다중 소스
 
-- **우클릭 메뉴 & 스튜디오 에디터** — 가사 줄을 우클릭하여 텍스트를 즉시 수정하거나, 현재 줄/전체 곡(원문, 번역, 이중 표시, 루비 태그 제거 LRC)을 복사하고, 스튜디오 에디터에서 타임스탬프·가사·발음·번역을 편집할 수 있습니다.
-- **통합 저장소 & 개인 백업** — 사용자 편집 내역이 캐시 삭제 및 업데이트 후에도 유지되며, 설정에서 JSON 내보내기/가져오기/초기화를 지원합니다.
-- **다중 가사 소스 & 수동 검색** — Spotify, Musixmatch, `lrc.red` (`Lyricsfile`), LRCLIB, NetEase, Local 및 통합 수동 검색 모달 지원.
-- **모던 UI & 다국어** — 투명 테마 조화, 호버 시 자동 표시 컨트롤, 커스텀 UI 버튼 색상, 5개 UI 언어(한국어, 영어, 베트남어, 일본어, 중국어 간체) 지원.
+- **우클릭 메뉴 & 스튜디오 에디터**: 가사 줄을 우클릭해 텍스트를 즉시 수정하거나 현재 줄/전체 곡(원문, 번역, 이중 표시, 루비 태그 제거 LRC)을 복사하고, 단어 타이밍을 유지한 채 `Kanji[kana]` 표기로 후리가나와 타임스탬프·가사·발음·번역을 편집할 수 있습니다.
+- **통합 저장소 & 개인 백업**: 사용자 편집 내역이 캐시 삭제 및 업데이트 후에도 유지되며, 설정에서 JSON 내보내기/가져오기/초기화를 지원합니다.
+- **다중 가사 소스 & 수동 검색**: AMLL TTML, Spotify, Musixmatch, `lrc.red` (`Lyricsfile`), LRCLIB, NetEase, Local과 Karaoke/Synced 태그가 표시되는 통합 수동 검색 모달을 지원합니다.
+- **UI 커스터마이징**: 활성 가사 확대(`100%–135%`), 투명 테마 조화, 출처 표시 토글, 커스텀 UI 버튼 색상, 5개 UI 언어(한국어, 영어, 베트남어, 일본어, 중국어 간체)를 지원합니다.
 
 ---
 
@@ -81,7 +89,7 @@ iwr -useb https://raw.githubusercontent.com/Tuna285/custom-of-lyrics-plus/main/u
 
 1. 이 저장소를 다운로드하고 압축 해제
 2. `lyrics-plus` 폴더를 Spicetify의 CustomApps 디렉토리에 복사:
-   - **Windows:** `%LocalAppData%\spicetify\CustomApps`
+   - **Windows:** `%AppData%\spicetify\CustomApps`
    - **MacOS/Linux:** `~/.config/spicetify/CustomApps`
 
 <img width="498" height="367" alt="image" src="https://github.com/user-attachments/assets/31a5b810-ee06-447d-91f4-1e463a601dee" />
@@ -110,7 +118,7 @@ iwr -useb https://raw.githubusercontent.com/Tuna285/custom-of-lyrics-plus/main/u
 
 ## 지원 언어
 
-### 로컬 모드 (Kuromoji, Aromanize, OpenCC)
+### 로컬 모드 (Kuroshiro, Koroman, OpenCC, pinyin-pro)
 
 | 소스 언어         | 표시 모드 1                 | 표시 모드 2 |
 | ----------------- | --------------------------- | ----------- |
@@ -134,8 +142,9 @@ iwr -useb https://raw.githubusercontent.com/Tuna285/custom-of-lyrics-plus/main/u
 ## 크레딧
 
 - 원본 [lyrics-plus](https://github.com/spicetify/cli/tree/main/CustomApps/lyrics-plus) by Spicetify team
+- 단어 단위 TTML 가사 DB: [AMLL-TTML-DB](https://github.com/amll-dev/amll-ttml-db)
 - 번역 지원: [Google Gemini API](https://aistudio.google.com/)
-- 로마자 변환: [Kuroshiro](https://github.com/hexenq/kuroshiro), [Aromanize](https://github.com/fujaru/aromanize-js), [OpenCC](https://github.com/BYVoid/OpenCC)
+- 로마자 및 한자 변환: [Kuroshiro](https://github.com/hexenq/kuroshiro), [Koroman](https://github.com/gerosyab/koroman), [OpenCC](https://github.com/BYVoid/OpenCC), [pinyin-pro](https://github.com/zh-lx/pinyin-pro)
 
 ---
 

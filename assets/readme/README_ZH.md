@@ -7,11 +7,11 @@
 
 
 
-<img width="800" height="800" alt="image" src="https://github.com/user-attachments/assets/32e85501-567d-4896-a7e4-bb4b098a30a6" />
+<img width="720" height="720" alt="Lyric Plus Translate Preview" src="../preview.gif" />
 
 ---
 
-> 专为 Spicetify 打造的 **Lyrics Plus** 定制版本，专注于高质量歌词翻译、多语言发音注音（罗马字/注音/假名）以及视频背景。连接 Google Gemini API，自然准确地翻译歌词。
+> 专为 Spicetify 打造的 **Lyrics Plus** 定制版本，集成逐字卡拉 OK、双栏封面面板、Kawarp WebGL 与 YouTube 视频背景、多语言注音（振假名、罗马字、拼音）以及 Google Gemini 歌词翻译。
 
 > [!NOTE]
 > **现已支持 9 种目标语言翻译:** 越南语 (`vi`)、英语 (`en`)、日语 (`ja`)、韩语 (`ko`)、中文 (`zh`)、乌克兰语 (`uk`)、西班牙语 (`es`)、印尼语 (`id`) 和泰语 (`th`)。
@@ -20,7 +20,15 @@
 
 ## 主要功能
 
-### 1. 使用 Google Gemini API 翻译歌词
+### 1. 逐字卡拉 OK、双栏封面与 Kawarp 动态背景
+
+- **逐字卡拉 OK 与 AMLL-TTML-DB**: 支持来自 AMLL (`TTML`)、`lrc.red` (`Lyricsfile`、TTML、LRC)、Musixmatch richsync、LRCLIB 和本地 Enhanced LRC 的逐字时间轴，并按卡拉 OK > 逐行 > 无时间轴自动优先选用。
+- **透明度遮罩扫掠、振假名与合唱分段**: 60fps CSS Alpha 遮罩兼容日语 `<ruby>` 振假名，优化快速连词过渡，并识别 `ttm:agent` 与括号和声实现左右对唱排版。
+- **弹簧滚动与间奏节拍器**: 单列歌词流配合上下边缘渐隐、自由滚轮后自动回位、3 级景深模糊以及跟随暂停与跳转同步的 4 拍间奏提示。
+- **双栏封面面板与控件模式**: 默认 `始终开启`（可选 `自动`、`关闭` 及右下角快捷切换按钮），提供歌曲/歌手/专辑跳转链接、红心按钮、进度条、音量条和 3 种控件模式（`自动隐藏`、`始终显示`、`极简模式`）。
+- **Kawarp WebGL2 动态背景**: 基于封面实时渲染 Dual Kawase 模糊、FBM 扭曲与 IGN 抖动背景，可在设置中拖动滑块或直接输入数值（开启视频背景时自动让位）。
+
+### 2. 使用 Google Gemini API 翻译歌词
 
 连接 Google Gemini API（或任意 OpenAI 兼容端点），自然准确地翻译歌词。
 
@@ -38,18 +46,18 @@
 | ----------------- | --------------- | ---------------- |
 |<img width="1919" height="1019" alt="image" src="https://github.com/user-attachments/assets/e9b7f1f5-0c3c-474d-8fe1-8e2e37552bfb" />|<img width="1919" height="1018" alt="image" src="https://github.com/user-attachments/assets/e8b56a5e-621e-420f-be68-ffc69e3236c1" />|<img width="1919" height="1019" alt="image" src="https://github.com/user-attachments/assets/a9e36436-9027-4fbe-a31d-2ffc27d97574" />|
 
-### 2. 视频背景
+### 3. 视频背景
 
 为歌词页面提供 YouTube MV 动态背景。自动跳过视频广告，并支持全窗口影院模式（可自由调节缩放、暗度和模糊度）。
 
 <img width="1919" height="958" alt="image" src="https://github.com/user-attachments/assets/51520969-7a8f-44e5-bf70-3262e9d658c7" />
 
-### 3. 歌词工作室编辑器、个人备份与多源同步
+### 4. 歌词工作室编辑器、个人备份与多源同步
 
-- **右键菜单 & 工作室编辑器** —— 右键任意歌词行即可原地微调、按范围复制（单句或整首的原文、译文、双语或去除注音标签的 LRC），或打开工作室编辑器编辑时间戳、歌词、注音与译文。
-- **统一存储 & 个人备份** —— 个人修改与延时设置独立保存，清理缓存或更新后依然保留，并在设置中提供 JSON 导出／导入／重置功能。
-- **多歌词源 & 手动搜索** —— 支持 Spotify、Musixmatch、`lrc.red` (`Lyricsfile`)、LRCLIB、NetEase、Local，并提供多源手动搜索弹窗。
-- **现代界面与自定义** —— 透明背景融合 Spicetify 主题、悬停自动显示控件、自定义按钮与主题配色，以及 5 种界面语言（简体中文、英语、越南语、日语、韩语）。
+- **右键菜单与工作室编辑器**: 右键任意歌词行即可原地修改或按范围复制（单句或整首的原文、译文、双语或去除注音标签的 LRC）；编辑器在修改文本时可自动保留逐字时间轴，并支持 `Kanji[kana]` 振假名语法。
+- **统一存储与个人备份**: 个人修改与延时设置独立保存，清理缓存或更新后依然保留，并在设置中提供 JSON 导出／导入／重置功能。
+- **多歌词源与手动搜索**: 支持 AMLL TTML、Spotify、Musixmatch、`lrc.red` (`Lyricsfile`)、LRCLIB、NetEase 和本地来源，并在手动搜索弹窗中区分卡拉 OK 与逐行歌词。
+- **界面自定义**: 支持当前行缩放（`100%–135%`）、透明主题融合、来源署名开关、自定义按钮配色以及 5 种界面语言（简体中文、英语、越南语、日语、韩语）。
 
 ---
 
@@ -81,7 +89,7 @@ iwr -useb https://raw.githubusercontent.com/Tuna285/custom-of-lyrics-plus/main/u
 
 1. 下载并解压此仓库
 2. 将 `lyrics-plus` 文件夹复制到 Spicetify 的 CustomApps 目录：
-   - **Windows：** `%LocalAppData%\spicetify\CustomApps`
+   - **Windows：** `%AppData%\spicetify\CustomApps`
    - **MacOS/Linux：** `~/.config/spicetify/CustomApps`
 <img width="498" height="367" alt="image" src="https://github.com/user-attachments/assets/31a5b810-ee06-447d-91f4-1e463a601dee" />
 
@@ -109,7 +117,7 @@ iwr -useb https://raw.githubusercontent.com/Tuna285/custom-of-lyrics-plus/main/u
 
 ## 支持的语言
 
-### 本地模式（Kuromoji、Aromanize、OpenCC）
+### 本地模式（Kuroshiro、Koroman、OpenCC、pinyin-pro）
 
 | 源语言             | 显示模式 1                  | 显示模式 2 |
 | ------------------ | --------------------------- | ---------- |
@@ -133,8 +141,9 @@ iwr -useb https://raw.githubusercontent.com/Tuna285/custom-of-lyrics-plus/main/u
 ## 致谢
 
 - 原版 [lyrics-plus](https://github.com/spicetify/cli/tree/main/CustomApps/lyrics-plus) by Spicetify team
+- 逐字 TTML 歌词库：[AMLL-TTML-DB](https://github.com/amll-dev/amll-ttml-db)
 - 翻译支持：[Google Gemini API](https://aistudio.google.com/)
-- 罗马字转换：[Kuroshiro](https://github.com/hexenq/kuroshiro)、[Aromanize](https://github.com/fujaru/aromanize-js)、[OpenCC](https://github.com/BYVoid/OpenCC)
+- 注音与繁简转换：[Kuroshiro](https://github.com/hexenq/kuroshiro)、[Koroman](https://github.com/gerosyab/koroman)、[OpenCC](https://github.com/BYVoid/OpenCC)、[pinyin-pro](https://github.com/zh-lx/pinyin-pro)
 
 ---
 
