@@ -59,7 +59,7 @@ $filesToDownload = @(
     "utils/Namespace.js",
     "assets/libs/kuroshiro.min.js",
     "assets/libs/kuroshiro-analyzer-kuromoji.min.js",
-    "assets/libs/aromanize.min.js",
+    "assets/libs/koroman.min.js",
     "assets/libs/opencc.min.js",
     "assets/libs/pinyin-pro.min.js",
     "i18n/LangEN.js",
@@ -70,6 +70,7 @@ $filesToDownload = @(
     "i18n/I18n.js",
     "parsers/LRCParser.js",
     "parsers/Lyricsfile.js",
+    "parsers/TTMLParser.js",
     "utils/Utils.js",
     "services/AdBlocker.js",
     "utils/Config.js",
@@ -86,6 +87,7 @@ $filesToDownload = @(
     "components/Components.js",
     "providers/ProviderLRCLIB.js",
     "providers/ProviderLRCRed.js",
+    "providers/ProviderAMLL.js",
     "providers/ProviderMusixmatch.js",
     "providers/ProviderNetease.js",
     "providers/Providers.js",
@@ -100,7 +102,9 @@ $filesToDownload = @(
     "components/ManualSearchModal.js",
     "components/VideoSettingsModal.js",
     "components/LyricsEditorModal.js",
-    "components/VideoBackground.js"
+    "components/VideoBackground.js",
+    "components/KawarpBackground.js",
+    "components/ArtworkPanel.js"
 )
 
 # [0/6] Close Spotify to prevent file lock issues
@@ -137,11 +141,17 @@ catch {
 # [2/6] Get CustomApps path
 Write-Host "[2/6] Locating CustomApps directory..." -ForegroundColor Yellow
 
-$spicetifyConfig = & spicetify -c 2>$null
-if (-not $spicetifyConfig) {
-    $spicetifyConfig = Join-Path $env:APPDATA "spicetify"
+$spicetifyConfig = (& spicetify -c 2>$null | Out-String).Trim()
+if ($spicetifyConfig -match '\.ini$') {
+    $spicetifyConfigDir = Split-Path $spicetifyConfig -Parent
 }
-$customAppsDir = Join-Path $env:LOCALAPPDATA "spicetify\CustomApps"
+elseif ($spicetifyConfig) {
+    $spicetifyConfigDir = $spicetifyConfig
+}
+else {
+    $spicetifyConfigDir = Join-Path $env:APPDATA "spicetify"
+}
+$customAppsDir = Join-Path $spicetifyConfigDir "CustomApps"
 
 if (-not (Test-Path $customAppsDir)) {
     New-Item -ItemType Directory -Path $customAppsDir -Force | Out-Null

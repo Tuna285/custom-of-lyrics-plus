@@ -70,13 +70,53 @@ const Providers = {
 			return result;
 		}
 
-		// Karaoke disabled
+		const karaoke = ProviderMusixmatch.getKaraoke(list);
+		if (karaoke?.length) {
+			result.karaoke = karaoke;
+		}
 		result.musixmatchAvailableTranslations = Array.isArray(list.__musixmatchTranslationStatus)
 			? list.__musixmatchTranslationStatus
 			: [];
 		result.musixmatchTrackId = list.__musixmatchTrackId ?? null;
 
-		const synced = ProviderMusixmatch.getSynced(list);
+		const rawSynced = ProviderMusixmatch.getSynced(list);
+		const synced = rawSynced && karaoke?.length
+			? rawSynced.map((line, idx) => {
+					const direct = karaoke[idx];
+					const matched =
+						direct && Math.abs((line.startTime ?? 0) - (direct.startTime ?? 0)) <= 1500
+							? direct
+							: karaoke.find((k) => Math.abs((line.startTime ?? 0) - (k.startTime ?? 0)) <= 800);
+					return matched?.words
+						? {
+								...line,
+								words: matched.words,
+								...(line.performer || !matched.performer ? {} : { performer: matched.performer }),
+								...(line.agent || !matched.agent ? {} : { agent: matched.agent }),
+								...(line.agentType || !matched.agentType ? {} : { agentType: matched.agentType }),
+								...(line.isBackground || !matched.isBackground ? {} : { isBackground: true }),
+								...(line.bgVocal || !matched.bgVocal ? {} : { bgVocal: matched.bgVocal }),
+								...(typeof line.endTime !== "number" && typeof matched.endTime === "number"
+									? { endTime: matched.endTime }
+									: {}),
+							}
+						: line;
+				})
+			: rawSynced ||
+				(karaoke?.length
+					? karaoke.map((line) => ({
+							text: line.originalText || (Array.isArray(line.text) ? line.text.map((w) => w.word).join("") : "♪"),
+							originalText: line.originalText || (Array.isArray(line.text) ? line.text.map((w) => w.word).join("") : "♪"),
+							startTime: line.startTime,
+							...(typeof line.endTime === "number" ? { endTime: line.endTime } : {}),
+							words: line.words || line.text,
+							...(line.performer ? { performer: line.performer } : {}),
+							...(line.agent ? { agent: line.agent } : {}),
+							...(line.agentType ? { agentType: line.agentType } : {}),
+							...(line.isBackground ? { isBackground: true } : {}),
+							...(line.bgVocal ? { bgVocal: line.bgVocal } : {}),
+						}))
+					: null);
 		if (synced) {
 			result.synced = synced;
 			result.copyright = list["track.subtitles.get"]?.message?.body?.subtitle_list?.[0]?.subtitle?.lyrics_copyright?.trim() || null;
@@ -102,6 +142,7 @@ const Providers = {
 
 		return result;
 	},
+	amll: (info) => ProviderAMLL.findLyrics(info),
 	lrcred: (info) => ProviderLRCRed.findLyrics(info),
 	lrclib: async (info) => {
 		const result = {
@@ -124,7 +165,7 @@ const Providers = {
 		if (list?.lyricsfile && typeof Lyricsfile !== "undefined") {
 			try {
 				const parsed = await Lyricsfile.parseYaml(list.lyricsfile, info.duration);
-				return { ...parsed, karaoke: null, uri: info.uri, provider: "lrclib", copyright: null };
+				return { ...parsed, karaoke: parsed.karaoke || null, uri: info.uri, provider: "lrclib", copyright: null };
 			} catch (err) {
 				console.warn("[Lyrics+] Failed to parse LRCLIB lyricsfile:", err);
 			}

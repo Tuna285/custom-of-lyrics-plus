@@ -7,11 +7,11 @@
 
 
 
-<img width="800" height="800" alt="image" src="https://github.com/user-attachments/assets/32e85501-567d-4896-a7e4-bb4b098a30a6" />
+<img width="720" height="720" alt="Lyric Plus Translate Preview" src="../preview.gif" />
 
 ---
 
-> Spicetify向けの**Lyrics Plus**パーソナライズ版。高品質な歌詞翻訳、発音・ふりがな/ローマ字表示、動画背景に特化して再構築されました。Google Gemini APIに接続して歌詞を自然かつ正確に翻訳します。
+> Spicetify向けの**Lyrics Plus**カスタムビルドです。単語同期カラオケ、分割アートワークパネル、Kawarp WebGLおよびYouTube動画背景、発音・ふりがな/ローマ字/ピンイン表示、Google Gemini APIによる歌詞翻訳に対応しています。
 
 > [!NOTE]
 > **9つの言語への翻訳をサポート:** ベトナム語 (`vi`)、英語 (`en`)、日本語 (`ja`)、韓国語 (`ko`)、中国語 (`zh`)、ウクライナ語 (`uk`)、スペイン語 (`es`)、インドネシア語 (`id`)、タイ語 (`th`)。
@@ -20,7 +20,15 @@
 
 ## 主な機能
 
-### 1. Google Gemini APIを使った歌詞翻訳
+### 1. 単語同期カラオケ・分割アートワーク・Kawarp背景
+
+- **単語単位カラオケ & AMLL-TTML-DB**: AMLL (`TTML`)、`lrc.red` (`Lyricsfile`, TTML, LRC)、Musixmatch richsync、LRCLIB、ローカルのEnhanced LRCから単語ごとのタイミングを取得し、カラオケ > 行同期 > 非同期の順で自動優先します。
+- **アルファマスクスイープ・ふりがな・デュエット**: 日本語 `<ruby>` ふりがなと両立する60fps CSSアルファマスクワイプ、高速な連続語の滑らかな繋ぎ、`ttm:agent` デュエットの左右配置とコーラス行整列に対応します。
+- **スプリングスクロール & 拍インジケーター**: 上下フェードマスク付きの1列レイアウト、手動スクロール後の自動追従復帰、3段階ブラー、一時停止やシークに同期する拍インジケーターを備えています。
+- **分割アートワークパネル & 表示モード**: 2列レイアウト（デフォルト `常にオン`、`自動`、`オフ`、ツールバー切替ボタン）で曲・アーティスト・アルバムリンク、いいね、シークバー、音量バーと3つのコントロール表示モード（`自動非表示`、`常に表示`、`ミニマル`）に対応します。
+- **Kawarp WebGL2背景**: アートワークから生成されるDual Kawaseブラー、FBMワープ、IGNディザリング背景を設定画面のスライダーや数値入力で調整できます（動画背景が有効な場合は自動で譲ります）。
+
+### 2. Google Gemini APIを使った歌詞翻訳
 
 Google Gemini API（またはOpenAI互換エンドポイント）に接続し、自然かつ正確に歌詞を翻訳します。
 
@@ -38,18 +46,18 @@ Google Gemini API（またはOpenAI互換エンドポイント）に接続し、
 | ----------------- | --------------- | ---------------- |
 |<img width="1919" height="1019" alt="image" src="https://github.com/user-attachments/assets/e9b7f1f5-0c3c-474d-8fe1-8e2e37552bfb" />|<img width="1919" height="1018" alt="image" src="https://github.com/user-attachments/assets/e8b56a5e-621e-420f-be68-ffc69e3236c1" />|<img width="1919" height="1019" alt="image" src="https://github.com/user-attachments/assets/a9e36436-9027-4fbe-a31d-2ffc27d97574" />|
 
-### 2. 動画背景
+### 3. 動画背景
 
 歌詞ページ向けのYouTubeミュージックビデオアニメーション背景。動画広告の自動スキップ、フルウィンドウのシネマモードに対応（スケール、明るさ、ブラー調整可能）。
 
 <img width="1919" height="958" alt="image" src="https://github.com/user-attachments/assets/51520969-7a8f-44e5-bf70-3262e9d658c7" />
 
-### 3. 歌詞スタジオエディタ・バックアップ・マルチソース対応
+### 4. 歌詞スタジオエディタ・バックアップ・マルチソース対応
 
-- **右クリックメニュー & スタジオエディタ** — 任意の歌詞行を右クリックして即座に編集、1行または全曲（原文・翻訳・2言語・ルビ除去LRC）をコピー、あるいはスタジオエディタでタイムスタンプ・歌詞・発音・翻訳を調整できます。
-- **統合ストレージ & 個人バックアップ** — ユーザーの編集内容はキャッシュ削除やアップデート後も保持され、設定からJSONのエクスポート／インポート／リセットが可能です。
-- **マルチソース歌詞 & 手動検索** — Spotify、Musixmatch、`lrc.red` (`Lyricsfile`)、LRCLIB、NetEase、Localに加え、統合手動検索モーダルに対応。
-- **モダンUI & カスタマイズ** — 透明テーマ対応、ホバー時の自動表示コントロール、UIアクセント・ボタン色カスタム、5言語UI（日本語、英語、ベトナム語、韓国語、中国語簡体字）に対応。
+- **右クリックメニュー & スタジオエディタ**: 任意の行を右クリックして即座に編集やコピー（1行または全曲の原文・翻訳・2言語・ルビ除去LRC）ができ、スタジオエディタでは単語タイミングを保ったまま歌詞変更や `Kanji[kana]` 記法によるふりがな編集を行えます。
+- **統合ストレージ & 個人バックアップ**: ユーザーの編集内容はキャッシュ削除やアップデート後も保持され、設定からJSONのエクスポート／インポート／リセットが可能です。
+- **マルチソース歌詞 & 手動検索**: AMLL TTML、Spotify、Musixmatch、`lrc.red` (`Lyricsfile`)、LRCLIB、NetEase、Localに加え、Karaoke／Synced種別を表示する統合手動検索モーダルに対応しています。
+- **UIカスタマイズ**: 再生中行の拡大（`100%–135%`）、透明テーマ対応、提供元表記の表示切替、UIボタン色カスタム、5言語UI（日本語、英語、ベトナム語、韓国語、中国語簡体字）に対応しています。
 
 ---
 
@@ -81,7 +89,7 @@ iwr -useb https://raw.githubusercontent.com/Tuna285/custom-of-lyrics-plus/main/u
 
 1. このリポジトリをダウンロードして展開
 2. `lyrics-plus`フォルダをSpicetifyのCustomAppsディレクトリにコピー:
-   - **Windows:** `%LocalAppData%\spicetify\CustomApps`
+   - **Windows:** `%AppData%\spicetify\CustomApps`
    - **MacOS/Linux:** `~/.config/spicetify/CustomApps`
 
 <img width="498" height="367" alt="image" src="https://github.com/user-attachments/assets/31a5b810-ee06-447d-91f4-1e463a601dee" />
@@ -110,7 +118,7 @@ iwr -useb https://raw.githubusercontent.com/Tuna285/custom-of-lyrics-plus/main/u
 
 ## 対応言語
 
-### ローカルモード（Kuromoji、Aromanize、OpenCC）
+### ローカルモード（Kuroshiro、Koroman、OpenCC、pinyin-pro）
 
 | ソース言語        | 表示モード 1                    | 表示モード 2 |
 | ----------------- | ------------------------------- | ------------ |
@@ -134,8 +142,9 @@ iwr -useb https://raw.githubusercontent.com/Tuna285/custom-of-lyrics-plus/main/u
 ## クレジット
 
 - オリジナル [lyrics-plus](https://github.com/spicetify/cli/tree/main/CustomApps/lyrics-plus) by Spicetify team
+- 単語同期 TTML データベース: [AMLL-TTML-DB](https://github.com/amll-dev/amll-ttml-db)
 - 翻訳: [Google Gemini API](https://aistudio.google.com/)
-- ローマ字変換: [Kuroshiro](https://github.com/hexenq/kuroshiro)、[Aromanize](https://github.com/fujaru/aromanize-js)、[OpenCC](https://github.com/BYVoid/OpenCC)
+- ローマ字・漢字変換: [Kuroshiro](https://github.com/hexenq/kuroshiro)、[Koroman](https://github.com/gerosyab/koroman)、[OpenCC](https://github.com/BYVoid/OpenCC)、[pinyin-pro](https://github.com/zh-lx/pinyin-pro)
 
 ---
 

@@ -197,12 +197,50 @@ const ProviderMusixmatch = (() => {
 		}
 
 		const meta = body?.["matcher.track.get"]?.message?.body;
-		const matchedDuration = meta?.track?.track_length;
-		if (durr > 0 && matchedDuration > 0 && Math.abs(matchedDuration - durr) > 25) {
+		const mxmTrack = meta?.track;
+		const matchedDuration = mxmTrack?.track_length;
+		const spotifyIdMatch = info.uri?.match?.(/^spotify:track:([^:]+)$/);
+		const isExactSpotifyId = Boolean(
+			mxmTrack?.track_spotify_id &&
+			(mxmTrack.track_spotify_id === info.uri || (spotifyIdMatch && mxmTrack.track_spotify_id === spotifyIdMatch[1]))
+		);
+		const durLimit = isExactSpotifyId ? 25 : 20;
+		const durDiff = durr > 0 && matchedDuration > 0 ? Math.abs(matchedDuration - durr) : 0;
+
+		if (durr > 0 && matchedDuration > 0 && durDiff > durLimit) {
 			return {
 				error: `Musixmatch duration mismatch (${matchedDuration}s vs ${Math.round(durr)}s)`,
 				uri: info.uri,
 			};
+		}
+
+		if (!isExactSpotifyId && mxmTrack) {
+			const U = typeof Utils !== "undefined" ? Utils : (typeof window !== "undefined" ? window.LyricsPlus?.Utils : null);
+			const candTitle = mxmTrack.track_name || "";
+			const candArtist = mxmTrack.artist_name || "";
+			if (U?.levenshteinSimilarity && U?.matchArtistNames) {
+				const strip = (s) => (U.removeSongFeat && U.removeExtraInfo ? U.removeSongFeat(U.removeExtraInfo(s || "")) : (s || ""));
+				const titleSim = Math.max(
+					U.levenshteinSimilarity(candTitle, info.title || ""),
+					U.levenshteinSimilarity(strip(candTitle), strip(info.title || ""))
+				);
+				const am = U.matchArtistNames(candArtist, info.artist || "");
+				const titleScriptDiff = U.hasCjkScript(info.title) !== U.hasCjkScript(candTitle);
+				const strictDurOk = durr > 0 && matchedDuration > 0 && durDiff <= 3;
+
+				if (candTitle && titleSim < 0.45 && !(am.matched && titleScriptDiff && strictDurOk)) {
+					return {
+						error: `Musixmatch title mismatch (${candTitle} vs ${info.title})`,
+						uri: info.uri,
+					};
+				}
+				if (info.artist && candArtist && !am.matched && !(am.scriptMismatch && titleSim >= 0.85 && strictDurOk)) {
+					return {
+						error: `Musixmatch artist mismatch (${candArtist} vs ${info.artist})`,
+						uri: info.uri,
+					};
+				}
+			}
 		}
 
 		const translationStatus = findTranslationStatus(body);
@@ -344,7 +382,7 @@ const ProviderMusixmatch = (() => {
 		});
 	}
 
-	async function getKaraoke(body) {
+	function getKaraoke(body) {
 		const meta = body?.["matcher.track.get"]?.message?.body;
 		if (!meta) {
 			return null;
@@ -363,29 +401,53 @@ const ProviderMusixmatch = (() => {
 		const result = richsyncCall.message.body;
 		const snippetQueue = parsePerformerData(meta);
 
-		const parsedKaraoke = JSON.parse(result.richsync.richsync_body).map((line) => {
-			const startTime = line.ts * 1000;
-			const endTime = line.te * 1000;
-			const words = line.l;
+		let rawLines;
+		try {
+			rawLines = JSON.parse(result.richsync.richsync_body);
+		} catch (_) {
+			return null;
+		}
+		if (!Array.isArray(rawLines) || !rawLines.length) {
+			return null;
+		}
 
-			const text = words.map((word, index, words) => {
-				const wordText = word.c;
-				const wordStartTime = word.o * 1000;
-				const nextWordStartTime = words[index + 1]?.o * 1000;
+		const parsedKaraoke = rawLines
+			.map((line) => {
+				const startTime = Math.round(Number(line.ts || 0) * 1000);
+				const endTime = Math.round(Number(line.te || 0) * 1000);
+				const words = Array.isArray(line.l) ? line.l : [];
+				if (!words.length) return null;
 
-				const time = !Number.isNaN(nextWordStartTime) ? nextWordStartTime - wordStartTime : endTime - (wordStartTime + startTime);
+				const text = words.map((word, index, arr) => {
+					const wordText = word.c ?? "";
+					const wordOffsetMs = Number(word.o || 0) * 1000;
+					const absStart = Math.round(startTime + wordOffsetMs);
+					const nextWordOffsetMs = arr[index + 1]?.o !== undefined ? Number(arr[index + 1].o) * 1000 : NaN;
+					const rawEnd = !Number.isNaN(nextWordOffsetMs) ? Math.round(startTime + nextWordOffsetMs) : Math.max(absStart, endTime);
+					const absEnd = Math.max(absStart, rawEnd);
 
+					return {
+						word: wordText,
+						startTime: absStart,
+						endTime: absEnd,
+						time: Math.max(0, absEnd - absStart),
+					};
+				});
+
+				const originalText = (line.x || text.map((w) => w.word).join("")).trim() || "♪";
 				return {
-					word: wordText,
-					time,
+					startTime,
+					endTime: Math.max(startTime, endTime),
+					text,
+					words: text,
+					originalText,
 				};
-			});
-			return {
-				startTime,
-				endTime,
-				text,
-			};
-		});
+			})
+			.filter(Boolean);
+
+		if (!parsedKaraoke.length) {
+			return null;
+		}
 
 		return matchSequential(parsedKaraoke, snippetQueue, (line) => {
 			if (Array.isArray(line.text)) {

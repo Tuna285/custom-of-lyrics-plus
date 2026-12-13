@@ -90,12 +90,13 @@ const OptionsMenu = react.memo(({ options, onSelect, selected, defaultValue, bol
 });
 
 const ICONS = {
-	provider: `<path d="M9.796 1.343c-.527-1.79-3.065-1.79-3.592 0l-.094.319a.873.873 0 0 1-1.255.52l-.292-.16c-1.64-.892-3.433.902-2.54 2.541l.159.292a.873.873 0 0 1-.52 1.255l-.319.094c-1.79.527-1.79 3.065 0 3.592l.319.094a.873.873 0 0 1 .52 1.255l-.16.292c-.892 1.64.901 3.434 2.541 2.54l.292-.159a.873.873 0 0 1 1.255.52l.094.319c.527 1.79 3.065 1.79 3.592 0l.094-.319a.873.873 0 0 1 1.255-.52l.292.16c1.64.893 3.434-.902 2.54-2.541l-.159-.292a.873.873 0 0 1 .52-1.255l.319-.094c1.79-.527 1.79-3.065 0-3.592l-.319-.094a.873.873 0 0 1-.52-1.255l.16-.292c.893-1.64-.902-3.433-2.541-2.54l-.292.159a.873.873 0 0 1-1.255-.52l-.094-.319zM8 10.93a2.93 2.93 0 1 1 0-5.86 2.93 2.93 0 0 1 0 5.86z"/>`,
-	display: `<path d="M1 1h5v5H1V1zm6 0h8v5H7V1zm-6 6h5v8H1V7zm6 0h8v8H7V7z"/>`,
-	mode: `<path d="M10.5 1a.5.5 0 0 1 .5.5v12a.5.5 0 0 1-1 0v-12a.5.5 0 0 1 .5-.5zm-4 0a.5.5 0 0 1 .5.5v12a.5.5 0 0 1-1 0v-12a.5.5 0 0 1 .5-.5zm-4 0a.5.5 0 0 1 .5.5v12a.5.5 0 0 1-1 0v-12a.5.5 0 0 1 .5-.5z"/>`,
-	language: `<path d="M8 0a8 8 0 1 0 0 16A8 8 0 0 0 8 0zM1.026 7.5h1.332c.05.586.13 1.15.24 1.696-1.012-.34-1.782-.93-2.13-1.696zM14.974 7.5h-1.332a10.034 10.034 0 0 1-.24 1.696c1.012-.34 1.782-.93 2.13-1.696zM8 15c-1.07 0-2.096-.21-3.034-.604a.5.5 0 0 0-.416.924C5.59 15.8 6.758 16 8 16s2.41-.2 3.45-.68a.5.5 0 0 0-.416-.924C10.096 14.79 9.07 15 8 15zm0-1.5c.983 0 1.912-.18 2.76-.502.848-.323 1.543-.8 2.062-1.405.519-.604.85-1.353.972-2.155H2.206c.122.802.453 1.551.972 2.155.519.605 1.214 1.082 2.062 1.405C6.088 13.32 7.017 13.5 8 13.5z"/>`,
-	style: `<path d="M7.467.133a.565.565 0 0 1 1.066 0l1.236 4.197c.107.363.393.649.756.756l4.197 1.236a.565.565 0 0 1 0 1.066l-4.197 1.236a1.248 1.248 0 0 0-.756.756l-1.236 4.197a.565.565 0 0 1-1.066 0l-1.236-4.197a1.248 1.248 0 0 0-.756-.756L1.275 7.388a.565.565 0 0 1 0-1.066l4.197-1.236a1.25 1.25 0 0 0 .756-.756Z" />`,
-	pronoun: `<path d="M3 14s-1 0-1-1 1-4 6-4 6 3 6 4-1 1-1 1H3zm5-6a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/>`,
+	provider: `<circle cx="8" cy="8" r="2.3"/><path d="M8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M12.4 3.6l-1.2 1.2M4.8 11.2l-1.2 1.2"/>`,
+	display: `<rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M2 8h12"/>`,
+	mode: `<rect x="2" y="3" width="12" height="3.5" rx="1"/><path d="M2 9.5h8.5M2 12.5h5.5"/>`,
+	mode2: `<path d="M2 3.5h8.5M2 6.5h5.5"/><rect x="2" y="9.5" width="12" height="3.5" rx="1"/>`,
+	language: `<circle cx="8" cy="8" r="6"/><path d="M2 8h12M8 2a8.2 8.2 0 0 1 2.2 6A8.2 8.2 0 0 1 8 14a8.2 8.2 0 0 1-2.2-6A8.2 8.2 0 0 1 8 2z"/>`,
+	style: `<path d="M8 2l1.3 3.9L13.2 7.2 9.3 8.5 8 12.4 6.7 8.5 2.8 7.2 6.7 5.9Z"/><path d="M12.8 11.5v2.2M11.7 12.6h2.2"/>`,
+	pronoun: `<circle cx="8" cy="5.2" r="2.4"/><path d="M3.2 13.5a4.8 4.8 0 0 1 9.6 0"/>`,
 };
 
 const SettingRowDescription = ({ icon, text }) => {
@@ -106,7 +107,13 @@ const SettingRowDescription = ({ icon, text }) => {
 			width: 16,
 			height: 16,
 			viewBox: "0 0 16 16",
-			fill: "currentColor",
+			fill: "none",
+			stroke: "currentColor",
+			strokeWidth: 1.4,
+			strokeLinecap: "round",
+			strokeLinejoin: "round",
+			className: "lp-setting-icon",
+			"aria-hidden": "true",
 			dangerouslySetInnerHTML: { __html: icon },
 		}),
 		react.createElement("span", null, text)
@@ -284,7 +291,7 @@ const TranslationMenu = react.memo(({ friendlyLanguage, hasTranslation }) => {
 				renderInline: true,
 			},
 			{
-				desc: react.createElement(SettingRowDescription, { icon: ICONS.mode, text: getText("contextMenu.displayMode2") }),
+				desc: react.createElement(SettingRowDescription, { icon: ICONS.mode2, text: getText("contextMenu.displayMode2") }),
 				key: displayModeKey2,
 				type: ConfigSelection,
 				options: { none: "None", ...combinedOptions },
@@ -351,7 +358,11 @@ const TranslationMenu = react.memo(({ friendlyLanguage, hasTranslation }) => {
 					TrackSettings.setPronoun(currentUri, value);
 				}
 			} else {
+				if (typeof ConfigUtils !== "undefined" && ConfigUtils.setPersisted) {
+				ConfigUtils.setPersisted(`${APP_NAME}:visual:${name}`, value);
+			} else {
 				localStorage.setItem(`${APP_NAME}:visual:${name}`, value);
+			}
 			}
 
 			// Force re-detection of language when language override changes
@@ -419,9 +430,31 @@ const AdjustmentsMenu = react.memo(({ mode }) => {
 		// General Display
 		{ desc: getText("contextMenu.fontSize"), key: "font-size", type: ConfigAdjust, min: fontSizeLimit.min, max: fontSizeLimit.max, step: fontSizeLimit.step },
 		{ desc: getText("contextMenu.lyricPos"), key: "lyric-position", type: ConfigRange, min: 0, max: 100, step: 5 },
+		{
+			desc: getText("settings.splitArtworkLayout.label", {}, "Split Layout (Artwork Left – Lyrics Right)"),
+			key: "split-artwork-layout",
+			type: ConfigSelection,
+			options: {
+				auto: getText("settings.splitArtworkLayout.options.auto", {}, "Auto (when Right Sidebar is closed)"),
+				always: getText("settings.splitArtworkLayout.options.always", {}, "Always On"),
+				off: getText("settings.splitArtworkLayout.options.off", {}, "Off (Single Column)"),
+			},
+		},
+		{
+			desc: getText("settings.artworkControlsMode.label", {}, "Artwork Controls & Bars"),
+			key: "artwork-controls-mode",
+			type: ConfigSelection,
+			options: {
+				show: getText("settings.artworkControlsMode.options.show", {}, "Always Show"),
+				auto: getText("settings.artworkControlsMode.options.auto", {}, "Auto-hide (Hover to reveal)"),
+				hide: getText("settings.artworkControlsMode.options.hide", {}, "Minimal (Artwork & Info only)"),
+			},
+		},
+		{ desc: getText("settings.kawarpBackground.label", {}, "Kawarp Animated Background"), key: "kawarp-background", type: ConfigSlider },
+		{ desc: getText("settings.showProviderCredit.label", {}, "Show Provider Attribution"), key: "show-provider-credit", type: ConfigSlider },
 
 		// Playback & Features
-		{ desc: getText("contextMenu.trackDelay"), key: "delay", type: ConfigAdjust, min: Number.NEGATIVE_INFINITY, max: Number.POSITIVE_INFINITY, step: 250, when: () => mode === SYNCED },
+		{ desc: getText("contextMenu.trackDelay"), key: "delay", type: ConfigAdjust, min: Number.NEGATIVE_INFINITY, max: Number.POSITIVE_INFINITY, step: 250, when: () => mode === SYNCED || mode === KARAOKE },
 		{ desc: getText("contextMenu.preTrans"), key: "pre-translation", type: ConfigSlider },
 
 		// Mode Specific
@@ -436,7 +469,17 @@ const AdjustmentsMenu = react.memo(({ mode }) => {
 				Spicetify.Config.visual = Spicetify.Config.visual || {};
 				Spicetify.Config.visual[name] = value;
 			} catch { }
-			localStorage.setItem(`${APP_NAME}:visual:${name}`, value);
+			if (typeof ConfigUtils !== "undefined" && ConfigUtils.setPersisted) {
+				ConfigUtils.setPersisted(`${APP_NAME}:visual:${name}`, value);
+				if (name === "split-artwork-layout") {
+					ConfigUtils.setPersisted(`${APP_NAME}:visual:split-layout-mode`, value);
+				}
+			} else {
+				localStorage.setItem(`${APP_NAME}:visual:${name}`, value);
+				if (name === "split-artwork-layout") {
+					localStorage.setItem(`${APP_NAME}:visual:split-layout-mode`, value);
+				}
+			}
 			// Persist per-track delay in UnifiedDB (user_tracks)
 			if (name === "delay") {
 				const uri = Spicetify?.Player?.data?.item?.uri;

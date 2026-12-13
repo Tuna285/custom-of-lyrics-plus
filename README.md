@@ -5,11 +5,11 @@
 
 [![Ko-fi](https://img.shields.io/badge/Donate-Ko--fi-F16061?style=flat-square&logo=ko-fi&logoColor=white)](https://ko-fi.com/gunjoutuna)
 
-<img width="800" height="800" alt="image" src="https://github.com/user-attachments/assets/32e85501-567d-4896-a7e4-bb4b098a30a6" />
+<img width="720" height="720" alt="Lyric Plus Translate Preview" src="assets/preview.gif" />
 
 ---
 
-> A personalized version of **Lyrics Plus** for Spicetify, rebuilt to focus on high-quality lyric translation, phonetic transcription (Furigana, Romaji, Pinyin), and video backgrounds. Powered by the Google Gemini API to translate lyrics naturally and accurately.
+> A personalized **Lyrics Plus** build for Spicetify featuring word-by-word karaoke, a split artwork column, WebGL shader and YouTube video backgrounds, phonetics (Furigana, Romaji, Romaja, Pinyin), and Google Gemini lyric translation.
 
 > [!NOTE]
 > **Supporting 9 target languages:** Tiếng Việt (`vi`), English (`en`), 日本語 (`ja`), 한국어 (`ko`), 中文 (`zh`), Українська (`uk`), Español (`es`), Bahasa Indonesia (`id`), and ภาษาไทย (`th`).
@@ -18,38 +18,42 @@
 
 ## Key Features
 
-### 1. Lyric Translation with Google Gemini API
+### 1. Word-by-Word Karaoke, Split Artwork & Kawarp Background
 
-Connects to Google Gemini API (or any OpenAI-compatible endpoint) to translate lyrics naturally and accurately.
+- **Word-by-Word Karaoke & AMLL-TTML-DB**: Parses syllable-timed lyrics across AMLL (`TTML`), `lrc.red` (`Lyricsfile`, TTML, LRC), Musixmatch richsync, LRCLIB, and local Enhanced LRC files, automatically picking Karaoke > line-synced > unsynced tracks.
+- **Alpha-Mask Sweep, Furigana & Duets**: Runs a 60fps CSS alpha-mask wipe compatible with Japanese `<ruby>` Furigana, smooths consecutive rapid words, and aligns `ttm:agent` duets and parenthesized backing vocals with speaker badges.
+- **Spring Scroll & Beat Indicator**: Single-column flow layout with edge fade masks, free wheel scrolling with auto-snap, analytic spring motion, 3-tier blur, and a pause-aware beat indicator.
+- **Split Artwork Panel & Control Modes**: Two-column view (`Always On` default, `Auto`, `Off`, plus a toolbar toggle) with clickable track, artist, and album links, heart toggle, seek bar, volume slider, and three control display modes (`Auto-hide`, `Always Show`, `Minimal`).
+- **Kawarp WebGL2 Background**: Dual Kawase blur, FBM warp, and IGN dithering generated from track artwork with adjustable sliders and numeric inputs in Settings -> Background (yields automatically when Video Background is active).
 
-- **9 Target Languages** — Translate into Vietnamese, English, Japanese, Korean, Chinese, Ukrainian, Spanish, Indonesian, or Thai with culturally calibrated phrasing.
-- **Built-in Gemini & Gemma Models** — One-click presets (`gemini-4-hydrogen`, `gemini-3.8-flash`–`3.5-flash`, `gemma-4-26b-a4b-it`, `gemma-4-31b-it`) or type any custom model name.
-- **Dual display modes** — Furigana (Japanese `<ruby>`), Romaji (Japanese), Romaja (Korean), Pinyin (Chinese) + AI Translation in your selected target language.
-- **Translation Style** — 6 tones (Smart Adaptive, Poetic, Youth-Anime, Street-Rap, Vintage, Literal) to match the mood of the song.
-- **Pronoun Mode** — Contextual pronoun mapping for Vietnamese (Auto, Anh-Em, Tớ-Cậu, Tao-Mày…) to maintain consistent narrative voice.
-- **Multi-Key API Rotation** — Add multiple API keys (free from [Google AI Studio](https://aistudio.google.com/)) with automatic round-robin load balancing and quota failover.
-- **Live AI Reasoning** — Stream the model's thinking process in real time, with configurable reasoning effort (`off`, `low`, `medium`, `high`).
-- **Pre-translation** — Translates the next track in the background before it plays, with adjustable lead time.
-- **Response format** — Choose Prompt Engineering (universal) or JSON Schema.
+### 2. Lyric Translation with Google Gemini API
+
+Connects to Google Gemini API (or any OpenAI-compatible endpoint) to translate lyrics naturally.
+
+- **9 Target Languages**: Translate into Vietnamese, English, Japanese, Korean, Chinese, Ukrainian, Spanish, Indonesian, or Thai with prompt rules tuned to each language.
+- **Built-in Gemini & Gemma Models**: One-click presets (`gemini-4-hydrogen`, `gemini-3.8-flash`–`3.5-flash`, `gemma-4-26b-a4b-it`, `gemma-4-31b-it`) or any custom model name.
+- **Dual Display Modes**: Furigana (Japanese `<ruby>`), Romaji (Japanese), Romaja (Korean), Pinyin (Chinese), and AI Translation.
+- **Translation Style & Pronouns**: 6 tones (Smart Adaptive, Poetic, Youth-Anime, Street-Rap, Vintage, Literal) plus contextual Vietnamese pronoun mapping (Auto, Anh-Em, Tớ-Cậu, Tao-Mày, etc.).
+- **Multi-Key Rotation, Live Reasoning & Pre-translation**: Add multiple API keys from [Google AI Studio](https://aistudio.google.com/) for round-robin rotation and failover, stream model thinking (`off`, `low`, `medium`, `high`), pre-translate the next track in the background, and choose Prompt Engineering or JSON Schema mode.
 
 
 | Japanese → Romaji | Korean → Romaja | Chinese → Pinyin |
 | ----------------- | --------------- | ---------------- |
 |<img width="1919" height="1019" alt="image" src="https://github.com/user-attachments/assets/e9b7f1f5-0c3c-474d-8fe1-8e2e37552bfb" />|<img width="1919" height="1018" alt="image" src="https://github.com/user-attachments/assets/e8b56a5e-621e-420f-be68-ffc69e3236c1" />|<img width="1919" height="1019" alt="image" src="https://github.com/user-attachments/assets/a9e36436-9027-4fbe-a31d-2ffc27d97574" />|
 
-### 2. Video Background
+### 3. Video Background
 
-Animated YouTube music-video backdrops for the lyrics page. Automatically skips ads, supports full-window Cinema Mode, with adjustable scale, dim, and blur — pairs nicely with transparent mode and any Spicetify theme.
+Animated YouTube music-video backdrops for the lyrics page. Automatically skips ads, supports full-window Cinema Mode, and includes adjustable scale, dim, and blur controls that blend with transparent mode and Spicetify themes.
 
 <img width="1919" height="958" alt="image" src="https://github.com/user-attachments/assets/51520969-7a8f-44e5-bf70-3262e9d658c7" />
 <img width="1919" height="1080" alt="image" src="https://raw.githubusercontent.com/Tuna285/custom-of-lyrics-plus/main/assets/Shintakarajima-Sakanaction.png" />
 
-### 3. Lyrics Studio Editor, Backup & Multi-Source Sync
+### 4. Lyrics Studio Editor, Backup & Multi-Source Sync
 
-- **Right-Click Context Menu & Studio Editor** — Right-click any lyric line to inline-edit text, copy by scope (current line or full song in original, translated, bilingual, or stripped LRC format), or open the Studio Editor to tweak timestamps, lyrics, translations, and phonetics.
-- **Unified Storage & Personal Backups** — Permanent user edits survive cache clears and updates, with JSON Export / Import / Reset controls in Settings.
-- **Multi-Source Lyrics & Manual Search** — Supports Spotify, Musixmatch, `lrc.red` (`Lyricsfile`), LRCLIB, NetEase, and Local cache/files, plus a unified Manual Search modal across providers.
-- **Modern UI & Customization** — Transparent theme blending, auto-hiding hover controls, custom UI accent/button colors, and 5 UI languages (English, Tiếng Việt, 日本語, 한국어, 中文（简体）).
+- **Right-Click Context Menu & Studio Editor**: Right-click any line to edit inline, copy by scope (current line or full song in original, translated, bilingual, or stripped LRC format), or open the Studio Editor, which preserves word-level timestamps on edits and uses `Kanji[kana]` notation for Furigana.
+- **Unified Storage & Personal Backups**: Permanent user edits survive cache clears and updates, with JSON Export, Import, and Reset controls in Settings.
+- **Multi-Source Lyrics & Manual Search**: Supports AMLL TTML, Spotify, Musixmatch, `lrc.red` (`Lyricsfile`), LRCLIB, NetEase, and Local cache/files, plus a unified Manual Search modal across providers showing Karaoke vs Synced tags.
+- **UI Customization**: Dynamic active line scaling (`100%–135%`), theme blending, toggleable provider attribution, custom UI accent/button colors, and 5 UI languages (English, Tiếng Việt, 日本語, 한국어, 中文（简体）).
 
 ---
 
@@ -81,7 +85,7 @@ iwr -useb https://raw.githubusercontent.com/Tuna285/custom-of-lyrics-plus/main/u
 
 1. Download and extract this repository
 2. Copy the `lyrics-plus` folder to Spicetify's CustomApps directory:
-   - **Windows:** `%LocalAppData%\spicetify\CustomApps`
+   - **Windows:** `%AppData%\spicetify\CustomApps`
    - **MacOS/Linux:** `~/.config/spicetify/CustomApps`
 
 <img width="498" height="367" alt="image" src="https://github.com/user-attachments/assets/31a5b810-ee06-447d-91f4-1e463a601dee" />
@@ -111,7 +115,7 @@ iwr -useb https://raw.githubusercontent.com/Tuna285/custom-of-lyrics-plus/main/u
 
 ## Supported Languages
 
-### Local Mode (Kuromoji, Aromanize, OpenCC)
+### Local Mode (Kuroshiro, Koroman, OpenCC, pinyin-pro)
 
 | Source Language   | Display Mode 1                  | Display Mode 2 |
 | ----------------- | ------------------------------- | -------------- |
@@ -135,8 +139,9 @@ iwr -useb https://raw.githubusercontent.com/Tuna285/custom-of-lyrics-plus/main/u
 ## Credits
 
 - Original [lyrics-plus](https://github.com/spicetify/cli/tree/main/CustomApps/lyrics-plus) by Spicetify team
+- Word-Synced TTML Database: [AMLL-TTML-DB](https://github.com/amll-dev/amll-ttml-db)
 - Translation: [Google Gemini API](https://aistudio.google.com/)
-- Romanization: [Kuroshiro](https://github.com/hexenq/kuroshiro), [Aromanize](https://github.com/fujaru/aromanize-js), [OpenCC](https://github.com/BYVoid/OpenCC)
+- Romanization & Conversion: [Kuroshiro](https://github.com/hexenq/kuroshiro), [Koroman](https://github.com/gerosyab/koroman), [OpenCC](https://github.com/BYVoid/OpenCC), [pinyin-pro](https://github.com/zh-lx/pinyin-pro)
 
 ---
 

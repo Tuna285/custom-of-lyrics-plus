@@ -177,6 +177,7 @@ const LyricsFetcher = {
      */
     async tryServices(trackInfo, mode = -1, { skipStaleCheck = false } = {}) {
         const currentMode = CONFIG.modes[mode] || "";
+        let bestSyncedResult = null; // Stores Level 3 (Line-Synced) fallback while searching for Karaoke
         let bestResult = null; // Stores Level 2 (Unsynced) result
 
         // Early exit if request already stale (skip for pre-translation of next track)
@@ -184,7 +185,81 @@ const LyricsFetcher = {
             return { ...emptyState, uri: trackInfo.uri, stale: true };
         }
 
-        for (const id of CONFIG.providersOrder) {
+        const hasRemainingKaraokeProvider = (afterIndex) =>
+            CONFIG.providersOrder.slice(afterIndex + 1).some((nextId) => {
+                const nextService = CONFIG.providers[nextId];
+                return Boolean(nextService?.on && nextService.modes?.includes(KARAOKE));
+            });
+
+        // Prepare result function to avoid repetition
+        const prepareResult = (resultData) => {
+            // Clone to avoid mutating original source if cached/shared
+            const finalData = { ...resultData, uri: trackInfo.uri };
+
+            if (Array.isArray(finalData.karaoke) && finalData.karaoke.length > 0) {
+                const pickVocalMeta = (src, fallback = null) => ({
+                    ...((src?.performer || fallback?.performer) ? { performer: src?.performer || fallback.performer } : {}),
+                    ...((src?.agent || fallback?.agent) ? { agent: src?.agent || fallback.agent } : {}),
+                    ...((src?.agentType || fallback?.agentType) ? { agentType: src?.agentType || fallback.agentType } : {}),
+                    ...((src?.isBackground || fallback?.isBackground) ? { isBackground: true } : {}),
+                    ...((src?.bgVocal || fallback?.bgVocal) ? { bgVocal: src?.bgVocal || fallback.bgVocal } : {}),
+                });
+                if (Array.isArray(finalData.synced) && finalData.synced.length > 0) {
+                    finalData.synced = finalData.synced.map((line, idx) => {
+                        if (line?.words?.length) return line;
+                        const direct = finalData.karaoke[idx];
+                        const matched =
+                            direct && Math.abs((line.startTime ?? 0) - (direct.startTime ?? 0)) <= 1500
+                                ? direct
+                                : finalData.karaoke.find((k) => Math.abs((line.startTime ?? 0) - (k.startTime ?? 0)) <= 800);
+                        const words = matched?.words || (Array.isArray(matched?.text) ? matched.text : null);
+                        return words?.length
+                            ? {
+                                  ...line,
+                                  words,
+                                  ...pickVocalMeta(line, matched),
+                                  ...(typeof line.endTime !== "number" && typeof matched.endTime === "number"
+                                      ? { endTime: matched.endTime }
+                                      : {}),
+                              }
+                            : line;
+                    });
+                } else {
+                    finalData.synced = finalData.karaoke.map((line) => {
+                        const words = line.words || (Array.isArray(line.text) ? line.text : null);
+                        const joined = line.originalText || (Array.isArray(words) ? words.map((w) => w.word).join("") : "♪");
+                        return {
+                            text: joined || "♪",
+                            originalText: joined || "♪",
+                            startTime: line.startTime,
+                            ...(typeof line.endTime === "number" ? { endTime: line.endTime } : {}),
+                            ...(words ? { words } : {}),
+                            ...pickVocalMeta(line),
+                        };
+                    });
+                }
+            }
+
+            // Add copyright/provider info
+            // Note: CreditFooter in UI already adds "Provided by [Provider]", so we don't need to add it here.
+            // We only pass through the actual copyright string from the provider.
+            if (resultData.provider !== "local" && resultData.provider) {
+                finalData.copyright = resultData.copyright || "";
+            }
+
+            // Musixmatch translation fix
+            if (finalData.musixmatchTranslation && typeof finalData.musixmatchTranslation[0].startTime === "undefined" && finalData.synced) {
+                finalData.musixmatchTranslation = finalData.synced.map((line) => ({
+                    ...line,
+                    text: finalData.musixmatchTranslation.find((l) => Utils.processLyrics(l?.originalText || "") === Utils.processLyrics(line?.text || ""))?.text ?? (line?.text || ""),
+                }));
+            }
+
+            return finalData;
+        };
+
+        for (let i = 0; i < CONFIG.providersOrder.length; i++) {
+            const id = CONFIG.providersOrder[i];
             const service = CONFIG.providers[id];
             const spotifyVersion = Spicetify.Platform.version;
             
@@ -194,8 +269,8 @@ const LyricsFetcher = {
 
             let data;
             try {
-                // Timeout per provider (5s) to prevent slow providers from blocking
-                const PROVIDER_TIMEOUT = 5000;
+                // Timeout per provider (give AMLL 12s on cold index.jsonl load, 5s for others)
+                const PROVIDER_TIMEOUT = id === "amll" ? 12000 : 5000;
                 data = await Promise.race([
                     Providers[id](trackInfo),
                     new Promise((_, reject) => 
@@ -215,36 +290,25 @@ const LyricsFetcher = {
             // Level 1: Skip invalid result (None)
             if (data.error || (!data.karaoke && !data.synced && !data.unsynced && !data.genius)) continue;
 
-            // Prepare result function to avoid repetition
-            const prepareResult = (resultData) => {
-                 // Clone to avoid mutating original source if cached/shared
-                const finalData = { ...resultData, uri: trackInfo.uri };
+            // Level 4: Word-Synced Karaoke -> Winner immediately
+            if (data.karaoke?.length) {
+                return prepareResult({ ...data, _allProvidersChecked: true });
+            }
 
-                // Add copyright/provider info
-                // Note: CreditFooter in UI already adds "Provided by [Provider]", so we don't need to add it here.
-                // We only pass through the actual copyright string from the provider.
-                if (resultData.provider !== "local" && resultData.provider) {
-                    finalData.copyright = resultData.copyright || "";
+            // Level 3: Line-Synced -> Return immediately for non-karaoke explicit modes;
+            // in Auto mode (or explicit KARAOKE), keep as fallback while remaining KARAOKE providers are checked.
+            if (data.synced?.length) {
+                if (mode !== -1 && mode !== KARAOKE) {
+                    return prepareResult(data);
                 }
-
-                // Musixmatch translation fix
-                if (finalData.musixmatchTranslation && typeof finalData.musixmatchTranslation[0].startTime === "undefined" && finalData.synced) {
-                    finalData.musixmatchTranslation = finalData.synced.map((line) => ({
-                        ...line,
-                        text: finalData.musixmatchTranslation.find((l) => Utils.processLyrics(l?.originalText || "") === Utils.processLyrics(line?.text || ""))?.text ?? (line?.text || ""),
-                    }));
+                if (!bestSyncedResult) {
+                    bestSyncedResult = prepareResult(data);
                 }
-                
-                return finalData;
-            };
-
-            // Level 3: Synced or Karaoke
-            if (data.synced || data.karaoke) {
-                // If we are looking for specific mode 'unsynced', this might technically be a mismatch, 
-                // but usually we prefer better data. 
-                // However, if mode != -1, we rely on the service.modes check above.
-                
-                return prepareResult(data); // Found Max Level -> Return immediately (Winner Takes All)
+                if (!hasRemainingKaraokeProvider(i)) {
+                    bestSyncedResult._allProvidersChecked = true;
+                    return bestSyncedResult;
+                }
+                continue;
             }
 
             // Level 2: Unsynced or Genius
@@ -253,12 +317,18 @@ const LyricsFetcher = {
             // over later Unsynced ones (unless we find a Synced one later).
             if ((data.unsynced || data.genius) && !bestResult) {
                 bestResult = prepareResult(data);
-                // Continue loop to search for Level 3...
+                // Continue loop to search for Level 3/4...
             }
         }
 
-        // End of Loop: Return best result found, or empty state if nothing found (Level 1)
+        // End of Loop: Return highest level result found (Synced > Unsynced > Empty)
+        if (bestSyncedResult) {
+            bestSyncedResult._allProvidersChecked = true;
+            return bestSyncedResult;
+        }
+
         if (bestResult) {
+            bestResult._allProvidersChecked = true;
             return bestResult;
         }
 

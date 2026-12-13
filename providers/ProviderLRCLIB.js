@@ -36,6 +36,10 @@ const ProviderLRCLIB = (() => {
 	}
 
 	function artistMatches(candArtistRaw, info) {
+		const U = typeof Utils !== "undefined" ? Utils : (typeof window !== "undefined" ? window.LyricsPlus?.Utils : null);
+		if (U?.matchArtistNames && U.matchArtistNames(candArtistRaw || "", info.artist || "").matched) {
+			return true;
+		}
 		const candNorm = normalizeText(candArtistRaw);
 		if (!candNorm) return false;
 		const infoArtists = [
@@ -80,15 +84,17 @@ const ProviderLRCLIB = (() => {
 			if (strictTrackOnly) {
 				// Track-only search exists for Romanized/CJK artist mismatch: reject unrelated same-script artists
 				if (titleSim < 0.85) continue;
-				if (!artistOk && !(scriptMismatch && delta < 3 && titleSim >= 0.9)) continue;
+				if (!artistOk && !(scriptMismatch && delta < 2 && titleSim >= 0.9)) continue;
 			} else {
 				if (titleSim < 0.68) continue;
-				if (!artistOk && !(scriptMismatch && titleSim >= 0.85 && delta < 5)) continue;
+				if (!artistOk && !(scriptMismatch && titleSim >= 0.85 && delta < 3)) continue;
 			}
 
+			const wordBonus = (item.hasWordSync || item.lyricsfile) && (item.syncedLyrics || item.lyricsfile) && delta < 5 ? 1 : 0;
 			const syncBonus = item.syncedLyrics && delta < 5 ? 1 : 0;
 			scored.push({
 				item,
+				wordBonus,
 				syncBonus,
 				artistOk: artistOk ? 1 : 0,
 				titleSim,
@@ -98,6 +104,7 @@ const ProviderLRCLIB = (() => {
 
 		if (scored.length === 0) return null;
 		scored.sort((a, b) =>
+			b.wordBonus - a.wordBonus ||
 			b.syncBonus - a.syncBonus ||
 			b.artistOk - a.artistOk ||
 			b.titleSim - a.titleSim ||
@@ -105,6 +112,13 @@ const ProviderLRCLIB = (() => {
 		);
 		return scored[0].item;
 	}
+
+	const fetchWithTimeout = (url, timeoutMs = 4500) => {
+		const opts = typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+			? { signal: AbortSignal.timeout(timeoutMs) }
+			: undefined;
+		return fetch(url, opts);
+	};
 
 	async function findLyrics(info) {
 		const baseURL = "https://lrclib.net/api/get";
@@ -123,12 +137,18 @@ const ProviderLRCLIB = (() => {
 			.map((key) => `${key}=${encodeURIComponent(params[key])}`)
 			.join("&")}`;
 
+		const hasWordSync = (item) => Boolean(item && (item.hasWordSync || item.lyricsfile));
+		let exactFallback = null;
+
 		try {
-			const body = await fetch(finalURL);
+			const body = await fetchWithTimeout(finalURL);
 			if (body.status === 200) {
 				const exact = await body.json();
 				if (exact && (exact.syncedLyrics || exact.plainLyrics || exact.instrumental)) {
-					return exact;
+					if (hasWordSync(exact) || exact.instrumental) {
+						return exact;
+					}
+					exactFallback = exact;
 				}
 			}
 		} catch (_) { }
@@ -136,22 +156,24 @@ const ProviderLRCLIB = (() => {
 		// Fallback 1: search endpoint with title + primary artist (verified title, artist & duration)
 		try {
 			const searchURL = `https://lrclib.net/api/search?q=${encodeURIComponent(`${cleanTitle} ${primaryArtist}`)}`;
-			const searchRes = await fetch(searchURL);
+			const searchRes = await fetchWithTimeout(searchURL);
 			if (searchRes.status === 200) {
 				const best = pickBestMatch(await searchRes.json(), info, cleanTitle, durr);
-				if (best) return best;
+				if (best && (!exactFallback || hasWordSync(best))) return best;
 			}
 		} catch (_) { }
 
 		// Fallback 2: search by track_name alone for Romanized vs CJK script mismatch (strict title + artist/script check)
 		try {
 			const trackSearchURL = `https://lrclib.net/api/search?track_name=${encodeURIComponent(cleanTitle)}`;
-			const trackSearchRes = await fetch(trackSearchURL);
+			const trackSearchRes = await fetchWithTimeout(trackSearchURL);
 			if (trackSearchRes.status === 200) {
 				const best = pickBestMatch(await trackSearchRes.json(), info, cleanTitle, durr, { strictTrackOnly: true });
-				if (best) return best;
+				if (best && (!exactFallback || hasWordSync(best))) return best;
 			}
 		} catch (_) { }
+
+		if (exactFallback) return exactFallback;
 
 		return {
 			error: "Request error: Track wasn't found",

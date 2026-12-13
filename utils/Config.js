@@ -148,10 +148,29 @@ const DebugLogger = {
 
 // UpdateChecker has been moved to services/UpdateService.js
 
-const KARAOKE = 0; // deprecated
+const KARAOKE = 0;
 const SYNCED = 1;
 const UNSYNCED = 2;
 const GENIUS = 3;
+
+const KAWARP_DEFAULTS = {
+    "kawarp-blur": 27,
+    "kawarp-brightness": 50,
+    "kawarp-warp-intensity": 80,
+    "kawarp-animation-speed": 50,
+    "kawarp-saturation": 200,
+    "kawarp-scale": 100,
+    "kawarp-contrast": 200,
+    "kawarp-dithering": true,
+};
+window.KAWARP_DEFAULTS = KAWARP_DEFAULTS;
+
+const readNumericConfig = (key, fallback) => {
+    const raw = ConfigUtils.getPersisted(`lyrics-plus:visual:${key}`);
+    if (raw === null || raw === undefined || raw === "") return fallback;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) ? parsed : fallback;
+};
 
 //Configuration & Settings
 const CONFIG = {
@@ -179,6 +198,7 @@ const CONFIG = {
         "lines-before": ConfigUtils.getPersisted("lyrics-plus:visual:lines-before") || "0",
         "lines-after": ConfigUtils.getPersisted("lyrics-plus:visual:lines-after") || "2",
         "font-size": ConfigUtils.getPersisted("lyrics-plus:visual:font-size") || "32",
+        "active-line-scale": readNumericConfig("active-line-scale", 116),
         "font-family": ConfigUtils.getPersisted("lyrics-plus:visual:font-family") || "",
         "lyric-position": Number(ConfigUtils.getPersisted("lyrics-plus:visual:lyric-position")) || 50,
         "translate:translated-lyrics-source": ConfigUtils.getPersisted("lyrics-plus:visual:translate:translated-lyrics-source") || "geminiVi",
@@ -232,13 +252,34 @@ const CONFIG = {
         "unsynced-auto-scroll": ConfigUtils.getPersisted("lyrics-plus:visual:unsynced-auto-scroll") !== "false",
         "fullscreen-key": ConfigUtils.getPersisted("lyrics-plus:visual:fullscreen-key") || "f12",
         "synced-compact": ConfigUtils.getPersisted("lyrics-plus:visual:synced-compact") !== "false",
+        "split-artwork-layout": (() => {
+            const v2 = ConfigUtils.getPersisted("lyrics-plus:visual:split-layout-mode");
+            if (v2 === "always" || v2 === "off" || v2 === "auto") return v2;
+            const legacy = ConfigUtils.getPersisted("lyrics-plus:visual:split-artwork-layout");
+            if (legacy === "off" || legacy === "auto") return legacy;
+            return "always";
+        })(),
+        "artwork-controls-mode": (() => {
+            const v = ConfigUtils.getPersisted("lyrics-plus:visual:artwork-controls-mode");
+            return (v === "auto" || v === "hide" || v === "show") ? v : "auto";
+        })(),
         "dual-genius": ConfigUtils.getPersisted("lyrics-plus:visual:dual-genius") === "true",
+        "show-provider-credit": ConfigUtils.getPersisted("lyrics-plus:visual:show-provider-credit") !== "false",
         "smart-pre-load": ConfigUtils.getPersisted("lyrics-plus:visual:smart-pre-load") !== "false",
         "smart-pre-load-time": ConfigUtils.getPersisted("lyrics-plus:visual:smart-pre-load-time") || "30",
         "pre-translation": ConfigUtils.getPersisted("lyrics-plus:visual:smart-pre-load") !== "false",
         "pre-translation-time": ConfigUtils.getPersisted("lyrics-plus:visual:smart-pre-load-time") || "30",
         "global-delay": Number(ConfigUtils.getPersisted("lyrics-plus:visual:global-delay")) || 0,
         delay: 0,
+        "kawarp-background": ConfigUtils.getPersisted("lyrics-plus:visual:kawarp-background") !== "false",
+        "kawarp-blur": readNumericConfig("kawarp-blur", KAWARP_DEFAULTS["kawarp-blur"]),
+        "kawarp-brightness": readNumericConfig("kawarp-brightness", KAWARP_DEFAULTS["kawarp-brightness"]),
+        "kawarp-warp-intensity": readNumericConfig("kawarp-warp-intensity", KAWARP_DEFAULTS["kawarp-warp-intensity"]),
+        "kawarp-animation-speed": readNumericConfig("kawarp-animation-speed", KAWARP_DEFAULTS["kawarp-animation-speed"]),
+        "kawarp-saturation": readNumericConfig("kawarp-saturation", KAWARP_DEFAULTS["kawarp-saturation"]),
+        "kawarp-scale": readNumericConfig("kawarp-scale", KAWARP_DEFAULTS["kawarp-scale"]),
+        "kawarp-contrast": readNumericConfig("kawarp-contrast", KAWARP_DEFAULTS["kawarp-contrast"]),
+        "kawarp-dithering": ConfigUtils.getPersisted("lyrics-plus:visual:kawarp-dithering") !== "false",
         "video-background": ConfigUtils.get("lyrics-plus:visual:video-background", false),
         "video-background-server": localStorage.getItem("lyrics-plus:visual:video-background-server") || "http://localhost:8000",
         "video-background-blur": Number(localStorage.getItem("lyrics-plus:visual:video-background-blur")) || 0,
@@ -249,22 +290,28 @@ const CONFIG = {
         "mini-lyrics": ConfigUtils.get("lyrics-plus:visual:mini-lyrics", false),
     },
     providers: {
+        amll: {
+            label: "AMLL TTML",
+            on: ConfigUtils.get("lyrics-plus:provider:amll:on"),
+            desc: 'Word-synced TTML lyrics from <a href="https://github.com/amll-dev/amll-ttml-db" target="_blank" rel="noopener noreferrer">AMLL-TTML-DB</a>. Excellent word-by-word timing for Japanese, Chinese, and global tracks.',
+            modes: [KARAOKE, SYNCED, UNSYNCED],
+        },
         lrcred: {
             label: "lrc.red",
             on: ConfigUtils.get("lyrics-plus:provider:lrcred:on"),
-            desc: 'Lyrics from <a href="https://lrc.red" target="_blank" rel="noopener noreferrer">lrc.red</a>. Supports synced and unsynced lyrics.',
-            modes: [SYNCED, UNSYNCED],
+            desc: 'Lyrics from <a href="https://lrc.red" target="_blank" rel="noopener noreferrer">lrc.red</a>. Supports word-synced (karaoke), synced, and unsynced lyrics.',
+            modes: [KARAOKE, SYNCED, UNSYNCED],
         },
         lrclib: {
             on: ConfigUtils.get("lyrics-plus:provider:lrclib:on"),
-            desc: "Lyrics sourced from lrclib.net. Supports both synced and unsynced lyrics. LRCLIB is a free and open-source lyrics provider.",
-            modes: [SYNCED, UNSYNCED],
+            desc: "Lyrics sourced from lrclib.net. Supports word-synced (karaoke), synced, and unsynced lyrics. LRCLIB is a free and open-source lyrics provider.",
+            modes: [KARAOKE, SYNCED, UNSYNCED],
         },
         musixmatch: {
             on: ConfigUtils.get("lyrics-plus:provider:musixmatch:on"),
             desc: "Fully compatible with Spotify. Requires a token that can be retrieved from the official Musixmatch app. If you have problems with retrieving lyrics, try refreshing the token by clicking <code>Refresh Token</code> button. You may need to be forced to use your own CORS Proxy to use this provider.",
             token: localStorage.getItem("lyrics-plus:provider:musixmatch:token") || "26092761be5f458c27bdb9f54cb7c2673eae65ce8e3a0937796cb7",
-            modes: [SYNCED, UNSYNCED],
+            modes: [KARAOKE, SYNCED, UNSYNCED],
         },
         spotify: {
             on: ConfigUtils.get("lyrics-plus:provider:spotify:on"),
@@ -274,7 +321,7 @@ const CONFIG = {
         local: {
             on: ConfigUtils.get("lyrics-plus:provider:local:on"),
             desc: "Provide lyrics from cache/local files loaded from previous Spotify sessions.",
-            modes: [SYNCED, UNSYNCED],
+            modes: [KARAOKE, SYNCED, UNSYNCED],
         },
         netease: {
             on: ConfigUtils.get("lyrics-plus:provider:netease:on"),
@@ -324,6 +371,16 @@ try {
         localStorage.setItem("lyrics-plus:provider:lrcred:on", "true");
         localStorage.setItem("lyrics-plus:services-order", JSON.stringify(CONFIG.providersOrder));
     }
+    // Migration for existing users: Ensure amll is included ahead of lrcred and turned ON
+    if (!CONFIG.providersOrder.includes("amll")) {
+        const idxLrcred = CONFIG.providersOrder.indexOf("lrcred");
+        const idxLrclib = CONFIG.providersOrder.indexOf("lrclib");
+        const insertIdx = idxLrcred !== -1 ? idxLrcred : (idxLrclib !== -1 ? idxLrclib : CONFIG.providersOrder.length);
+        CONFIG.providersOrder.splice(insertIdx, 0, "amll");
+        CONFIG.providers.amll.on = true;
+        localStorage.setItem("lyrics-plus:provider:amll:on", "true");
+        localStorage.setItem("lyrics-plus:services-order", JSON.stringify(CONFIG.providersOrder));
+    }
 
     // Catch any other missing providers
     const missing = Object.keys(CONFIG.providers).filter(p => !CONFIG.providersOrder.includes(p));
@@ -333,7 +390,11 @@ try {
     }
 } catch {
     // Default order for new users (lrclib ahead of netease to minimize Cloudflare proxy usage)
-    CONFIG.providersOrder = ["spotify", "musixmatch", "lrcred", "lrclib", "netease", "local"];
+    CONFIG.providersOrder = ["spotify", "musixmatch", "amll", "lrcred", "lrclib", "netease", "local"];
+    if (localStorage.getItem("lyrics-plus:provider:amll:on") === null) {
+        CONFIG.providers.amll.on = true;
+        localStorage.setItem("lyrics-plus:provider:amll:on", "true");
+    }
     
     // Ensure all providers are turned ON by default for new users
     Object.keys(CONFIG.providers).forEach(p => {

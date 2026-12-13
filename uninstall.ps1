@@ -18,8 +18,19 @@ Write-Host "+============================================================+" -For
 Write-Host ""
 
 $appName = "lyrics-plus"
-$customAppsDir = Join-Path $env:LOCALAPPDATA "spicetify\CustomApps"
+$spicetifyConfig = (& spicetify -c 2>$null | Out-String).Trim()
+if ($spicetifyConfig -match '\.ini$') {
+    $spicetifyConfigDir = Split-Path $spicetifyConfig -Parent
+}
+elseif ($spicetifyConfig) {
+    $spicetifyConfigDir = $spicetifyConfig
+}
+else {
+    $spicetifyConfigDir = Join-Path $env:APPDATA "spicetify"
+}
+$customAppsDir = Join-Path $spicetifyConfigDir "CustomApps"
 $appDir = Join-Path $customAppsDir $appName
+$legacyAppDir = Join-Path $env:LOCALAPPDATA "spicetify\CustomApps\$appName"
 
 # [1/3] Close Spotify first
 Write-Host "[1/3] Checking for running Spotify..." -ForegroundColor Yellow
@@ -38,17 +49,32 @@ else {
 # [2/3] Remove app files
 Write-Host "[2/3] Removing app files..." -ForegroundColor Yellow
 
+$removedAny = $false
+
 if (Test-Path $appDir) {
     try {
         Remove-Item -Recurse -Force $appDir -ErrorAction Stop
         Write-Host "  [OK] Removed: $appDir" -ForegroundColor Green
+        $removedAny = $true
     }
     catch {
         Write-Host "  [ERROR] Failed to remove folder. Please close any editors using these files." -ForegroundColor Red
         exit 1
     }
 }
-else {
+
+if (($legacyAppDir -ne $appDir) -and (Test-Path (Join-Path $legacyAppDir "services\GeminiClient.js"))) {
+    try {
+        Remove-Item -Recurse -Force $legacyAppDir -ErrorAction Stop
+        Write-Host "  [OK] Removed legacy install: $legacyAppDir" -ForegroundColor Green
+        $removedAny = $true
+    }
+    catch {
+        Write-Host "  [WARN] Could not remove legacy folder: $legacyAppDir" -ForegroundColor DarkYellow
+    }
+}
+
+if (-not $removedAny) {
     Write-Host "  [OK] App folder not found (already removed)" -ForegroundColor Green
 }
 

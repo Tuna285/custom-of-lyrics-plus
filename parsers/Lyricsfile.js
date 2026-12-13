@@ -36,11 +36,38 @@ const Lyricsfile = (() => {
         return { ...line, words: words.map((word) => word.text).join("") === line.text ? words : [] };
       })
       .sort((a, b) => a.start_ms - b.start_ms);
+    const hasKaraoke = lines.some((line) => line.words.length);
+    const karaoke = hasKaraoke
+      ? lines.map((line, lineIndex) => {
+          const words = line.words.length ? line.words : [{ text: line.text, start_ms: line.start_ms, end_ms: line.end_ms }];
+          const lastWord = words[words.length - 1];
+          const latestWordEnd = words.reduce((end, word) => Math.max(end, word.end_ms ?? word.start_ms), line.start_ms);
+          const nextLineStart = lines[lineIndex + 1]?.start_ms;
+          const fallbackEnd =
+            typeof nextLineStart === "number" && nextLineStart >= latestWordEnd
+              ? nextLineStart
+              : Math.max(lastWord.start_ms + 1000, metadata.duration_ms || duration || 0);
+          const endTime = line.end_ms ?? Math.max(latestWordEnd, lastWord.end_ms ?? fallbackEnd);
+          const mappedWords = words.map((word, index) => {
+            const wordEnd = word.end_ms ?? Math.max(word.start_ms, words[index + 1]?.start_ms ?? endTime);
+            return { word: word.text, startTime: word.start_ms, endTime: wordEnd, time: Math.max(0, wordEnd - word.start_ms) };
+          });
+          return {
+            startTime: line.start_ms,
+            endTime,
+            text: mappedWords,
+            words: mappedWords,
+            originalText: line.text || "♪",
+          };
+        })
+      : null;
     const synced = lines.length
-      ? lines.map((line) => ({
+      ? lines.map((line, lineIndex) => ({
           text: line.text || "♪",
+          originalText: line.text || "♪",
           startTime: line.start_ms,
           ...(line.end_ms !== undefined ? { endTime: line.end_ms } : {}),
+          ...(karaoke?.[lineIndex]?.words ? { words: karaoke[lineIndex].words } : {}),
         }))
       : null;
     const plain = data.plain
@@ -49,23 +76,6 @@ const Lyricsfile = (() => {
           .replace(/\n$/, "")
           .split("\n")
           .map((text) => ({ text }))
-      : null;
-    const karaoke = lines.some((line) => line.words.length)
-      ? lines.map((line) => {
-          const words = line.words.length ? line.words : [{ text: line.text, start_ms: line.start_ms, end_ms: line.end_ms }];
-          const lastWord = words[words.length - 1];
-          const latestWordEnd = words.reduce((end, word) => Math.max(end, word.end_ms ?? word.start_ms), line.start_ms);
-          const endTime =
-            line.end_ms ?? Math.max(latestWordEnd, lastWord.end_ms ?? Math.max(lastWord.start_ms + 1000, metadata.duration_ms || duration || 0));
-          return {
-            startTime: line.start_ms,
-            endTime,
-            text: words.map((word, index) => {
-              const wordEnd = word.end_ms ?? Math.max(word.start_ms, words[index + 1]?.start_ms ?? endTime);
-              return { word: word.text, startTime: word.start_ms, endTime: wordEnd, time: wordEnd - word.start_ms };
-            }),
-          };
-        })
       : null;
     return { karaoke, synced, unsynced: plain || synced };
   }

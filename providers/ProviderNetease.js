@@ -154,8 +154,9 @@ const ProviderNetease = (() => {
 
     function scoreCandidate(candidate, info) {
         if (!info) return 0;
-        const deltaMs = Math.abs((candidate.dt || candidate.duration || 0) - (info.duration || 0));
-        if (info.duration > 0 && deltaMs > 45000) return 0;
+        const candDur = candidate.dt || candidate.duration || 0;
+        const deltaMs = (info.duration > 0 && candDur > 0) ? Math.abs(candDur - info.duration) : 0;
+        if (info.duration > 0 && candDur > 0 && deltaMs > 20000) return 0;
 
         const isInstSearch = INSTRUMENTAL_REGEX.test(info.title || "");
         const isInstCand = INSTRUMENTAL_REGEX.test(candidate.name || "");
@@ -165,7 +166,7 @@ const ProviderNetease = (() => {
         const stripTitle = (t) => U.removeSongFeat ? U.removeSongFeat(U.removeExtraInfo(t || "")) : (t || "");
         const infoPrimaryArtist = (info.artist || "").split(/[,&]/)[0].trim();
         const candArtists = candidate.ar || candidate.artists || [];
-        const artistStr = candArtists.map(a => a.name).join(" ");
+        const artistStr = candArtists.map(a => a.name).join(", ");
         const candPrimaryArtist = candArtists[0]?.name || "";
 
         let titleSim = Math.max(
@@ -176,32 +177,45 @@ const ProviderNetease = (() => {
             levenshtein(artistStr, info.artist),
             levenshtein(candPrimaryArtist, infoPrimaryArtist)
         );
-        const durScore = Math.max(0, 1 - deltaMs / 10000);
-
-        // Cross-script tolerance: When title matches tightly and duration is near-exact,
-        // do not let script mismatch (e.g. Romaji "Atarayo" vs Kanji/Kana "あたらよ") zero out candidate score
-        if (titleSim >= 0.85 && deltaMs < 4000 && artistSim < 0.4) {
-            artistSim = 0.4;
+        if (typeof U.matchArtistNames === "function") {
+            const am = U.matchArtistNames(artistStr, info.artist || "");
+            if (am.matched) artistSim = Math.max(artistSim, am.sim, 0.85);
+            else artistSim = Math.max(artistSim, am.sim);
         }
 
-        // Cross-script alias tolerance: When Spotify uses English/Romanized title & artist (e.g. "Crystal Cloud" / "Blooming Bungei")
-        // and NetEase search index resolves to the original CJK track ("雲海" / "文藝天国") with a near-exact duration match (< 2.5s)
         const hasCJK = (s) => /[\u3040-\u30ff\u4e00-\u9faf\uac00-\ud7af]/.test(s || "");
-        const isCrossScriptAlias = !hasCJK(info.title) && !hasCJK(info.artist) && (hasCJK(candidate.name) || hasCJK(artistStr)) && info.duration > 0 && deltaMs < 2500;
-        if (isCrossScriptAlias) {
-            if (titleSim < 0.5) titleSim = 0.5;
-            if (artistSim < 0.4) artistSim = 0.4;
+        const artistScriptDiff = hasCJK(info.artist) !== hasCJK(artistStr);
+        const titleScriptDiff = hasCJK(info.title) !== hasCJK(candidate.name);
+        const hasExactDur = info.duration > 0 && candDur > 0;
+        const isCrossScriptAlias =
+            !hasCJK(info.title) && !hasCJK(info.artist) &&
+            hasCJK(candidate.name) && hasCJK(artistStr) &&
+            hasExactDur && deltaMs < 2000;
+
+        // Same-artist translated-title tolerance (e.g. "Racing into the Night" vs "夜に駆ける" by YOASOBI)
+        if (artistSim >= 0.85 && titleSim < 0.45 && titleScriptDiff && hasExactDur && deltaMs < 2500) {
+            titleSim = Math.max(titleSim, 0.55);
         }
 
-        const rawScore = Math.max(0, titleSim * 0.4 + artistSim * 0.3 + durScore * 0.3 - penalty);
-        // Prevent wrong-title songs of the same artist from passing purely on artist + duration points
-        if (!isCrossScriptAlias && titleSim < 0.35) {
-            return rawScore * 0.25;
+        if (!isCrossScriptAlias && titleSim < 0.45) return 0;
+
+        // Reject unrelated same-script artists cleanly while preserving genuine CJK cross-script matches
+        if (info.artist && artistStr && artistSim < 0.45) {
+            if (artistScriptDiff && titleSim >= 0.85 && hasExactDur && deltaMs < 2500) {
+                artistSim = 0.55;
+            } else if (isCrossScriptAlias) {
+                titleSim = Math.max(titleSim, 0.55);
+                artistSim = Math.max(artistSim, 0.55);
+            } else {
+                return 0;
+            }
         }
-        return rawScore;
+
+        const durScore = hasExactDur ? Math.max(0, 1 - deltaMs / 10000) : 0.5;
+        return Math.max(0, titleSim * 0.45 + artistSim * 0.35 + durScore * 0.20 - penalty);
     }
 
-    const SCORE_THRESHOLD = 0.28;
+    const SCORE_THRESHOLD = 0.48;
 
     function parseLyrics(lrcText) {
         if (!lrcText?.trim()) return { synced: null, unsynced: null };
@@ -245,11 +259,11 @@ const ProviderNetease = (() => {
             if (typeof IDBCache !== "undefined" && info.uri) {
                 try {
                     const cached = await IDBCache.get(`netease:lyrics:${info.uri}`);
-                    if (cached?.notFound && cached?.v === 3) {
+                    if (cached?.notFound && cached?.v === 4) {
                         DebugLogger.log(`[NetEase] Negative cache hit for "${info.title}"`);
                         return err("NetEase: cached not found");
                     }
-                    if (cached && cached._neteaseMatchV === 2 && (cached.synced || cached.unsynced)) {
+                    if (cached && cached._neteaseMatchV === 3 && (cached.synced || cached.unsynced)) {
                         DebugLogger.log(`[NetEase] IndexedDB cache hit for "${info.title}"`);
                         if (Array.isArray(cached.synced)) {
                             cached.synced = cached.synced.filter(l => !l?.text || !METADATA_CREDITS_REGEX.test(l.text));
@@ -288,7 +302,7 @@ const ProviderNetease = (() => {
 
             if (!scored.length || scored[0].score < SCORE_THRESHOLD) {
                 if (typeof IDBCache !== "undefined" && info.uri) {
-                    IDBCache.set(`netease:lyrics:${info.uri}`, { notFound: true, v: 3, savedAt: Date.now() }, 3 * 24 * 60 * 60 * 1000).catch(() => {});
+                    IDBCache.set(`netease:lyrics:${info.uri}`, { notFound: true, v: 4, savedAt: Date.now() }, 3 * 24 * 60 * 60 * 1000).catch(() => {});
                 }
                 return err("NetEase: no confident results");
             }
@@ -353,7 +367,7 @@ const ProviderNetease = (() => {
                     neteaseTranslation,
                     _neteaseId:        songId,
                     _neteaseScore:     item.score,
-                    _neteaseMatchV:    2,
+                    _neteaseMatchV:    3,
                 };
 
                 // Priority: Synced lyrics win immediately
@@ -378,7 +392,7 @@ const ProviderNetease = (() => {
             }
 
             if (typeof IDBCache !== "undefined" && info.uri) {
-                IDBCache.set(`netease:lyrics:${info.uri}`, { notFound: true, v: 3, savedAt: Date.now() }, 3 * 24 * 60 * 60 * 1000).catch(() => {});
+                IDBCache.set(`netease:lyrics:${info.uri}`, { notFound: true, v: 4, savedAt: Date.now() }, 3 * 24 * 60 * 60 * 1000).catch(() => {});
             }
             return err("NetEase: no valid lyrics found across top candidates");
 
@@ -827,7 +841,7 @@ const ProviderNetease = (() => {
         });
     }
 
-    return { findLyrics, fetchLyrics: findLyrics, openManualSearchModal, searchSongs, fetchLyricsById, parseLyrics, scoreCandidate };
+    return { findLyrics, fetchLyrics: findLyrics, openManualSearchModal, searchSongs, fetchLyricsById, parseLyrics, scoreCandidate, SCORE_THRESHOLD };
 })();
 
 window.ProviderNetease = ProviderNetease;

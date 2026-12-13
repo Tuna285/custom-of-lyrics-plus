@@ -1,10 +1,16 @@
 
 
-const ButtonSVG = ({ icon, active = true, onClick }) => {
+const ButtonSVG = ({ active = true, onClick }) => {
 	return react.createElement(
 		"button",
-		{ className: `switch${active ? "" : " disabled"}`, onClick },
-		react.createElement("svg", { width: 16, height: 16, viewBox: "0 0 16 16", fill: "currentColor", dangerouslySetInnerHTML: { __html: icon } })
+		{
+			type: "button",
+			role: "switch",
+			"aria-checked": Boolean(active),
+			className: `switch lp-toggle-switch${active ? "" : " disabled"}`,
+			onClick,
+		},
+		react.createElement("span", { className: "lp-toggle-thumb", "aria-hidden": "true" })
 	);
 };
 
@@ -514,20 +520,70 @@ const ConfigComboBox = ({ name, defaultValue, onChange = () => { }, placeholder 
 };
 
 const ConfigAdjust = ({ name, defaultValue, step, min, max, onChange = () => { } }) => {
-	const [value, setValue] = useState(defaultValue);
+	const numericDefault = Number.isFinite(Number(defaultValue)) ? Number(defaultValue) : 0;
+	const [value, setValue] = useState(numericDefault);
+	const [draft, setDraft] = useState(String(numericDefault));
+
+	useEffect(() => {
+		const next = Number.isFinite(Number(defaultValue)) ? Number(defaultValue) : 0;
+		setValue(next);
+		setDraft(String(next));
+	}, [defaultValue]);
+
+	const clampValue = (raw) => {
+		let temp = Math.round(Number(raw) * 100) / 100;
+		if (!Number.isFinite(temp)) temp = Number(value) || 0;
+		if (Number.isFinite(min) && temp < min) temp = min;
+		if (Number.isFinite(max) && temp > max) temp = max;
+		return temp;
+	};
+
 	function adjust(dir) {
-		let temp = value + dir * step;
-		// Fix floating point errors
-		temp = Math.round(temp * 100) / 100;
-		if (temp < min) temp = min; else if (temp > max) temp = max;
-		setValue(temp); onChange(temp);
+		const temp = clampValue(Number(value) + dir * Number(step));
+		setValue(temp);
+		setDraft(String(temp));
+		onChange(temp);
 	}
+
+	const handleInput = (e) => {
+		const raw = e.target.value;
+		setDraft(raw);
+		if (raw === "" || raw === "-") return;
+		const parsed = Number(raw);
+		if (
+			Number.isFinite(parsed) &&
+			(!Number.isFinite(min) || parsed >= min) &&
+			(!Number.isFinite(max) || parsed <= max)
+		) {
+			const rounded = Math.round(parsed * 100) / 100;
+			setValue(rounded);
+			onChange(rounded);
+		}
+	};
+
+	const handleBlur = () => {
+		const clamped = clampValue(draft === "" || draft === "-" ? value : draft);
+		setValue(clamped);
+		setDraft(String(clamped));
+		onChange(clamped);
+	};
+
 	return react.createElement("div", { className: "setting-row" },
 		react.createElement("label", { className: "col description" }, name),
 		react.createElement("div", { className: "col action" },
-			react.createElement(SwapButton, { icon: `<path d="M2 7h12v2H0z"/>`, onClick: () => adjust(-1), disabled: value === min }),
-			react.createElement("p", { className: "adjust-value" }, value),
-			react.createElement(SwapButton, { icon: Spicetify.SVGIcons.plus2px, onClick: () => adjust(1), disabled: value === max })
+			react.createElement(SwapButton, { icon: `<path d="M2 7h12v2H0z"/>`, onClick: () => adjust(-1), disabled: Number.isFinite(min) && Number(value) <= min }),
+			react.createElement("input", {
+				type: "number",
+				className: "adjust-value lp-adjust-input",
+				value: draft,
+				...(Number.isFinite(min) ? { min } : {}),
+				...(Number.isFinite(max) ? { max } : {}),
+				step,
+				"aria-label": typeof name === "string" ? name : "Numeric value",
+				onChange: handleInput,
+				onBlur: handleBlur,
+			}),
+			react.createElement(SwapButton, { icon: Spicetify.SVGIcons.plus2px, onClick: () => adjust(1), disabled: Number.isFinite(max) && Number(value) >= max })
 		)
 	);
 };
@@ -567,16 +623,18 @@ const ConfigRange = ({ name, defaultValue, min = 0, max = 100, step = 5, onChang
 				value,
 				onChange: handleSliderChange,
 			}),
-			react.createElement("input", {
-				type: "number",
-				className: "lp-range-number",
-				min,
-				max,
-				step,
-				value,
-				onChange: handleInputChange,
-			}),
-			react.createElement("span", { style: { color: "var(--lp-text-muted)", fontSize: "12px" } }, "%")
+			react.createElement("div", { className: "lp-range-unit-box" },
+				react.createElement("input", {
+					type: "number",
+					className: "lp-range-number",
+					min,
+					max,
+					step,
+					value,
+					onChange: handleInputChange,
+				}),
+				react.createElement("span", { className: "lp-range-unit" }, "%")
+			)
 		)
 	);
 };
@@ -828,8 +886,37 @@ const ConfigHelper = () => {
 		{ desc: getText("settings.playbarButton.label"), key: "playbar-button", info: getText("settings.playbarButton.desc"), type: ConfigSlider },
 		{ desc: getText("settings.globalDelay.label"), info: getText("settings.globalDelay.desc"), key: "global-delay", type: ConfigAdjust, min: -10000, max: 10000, step: 250 },
 		{ desc: getText("settings.fontSize.label"), info: getText("settings.fontSize.desc"), key: "font-size", type: ConfigAdjust, min: fontSizeLimit.min, max: fontSizeLimit.max, step: fontSizeLimit.step },
+		{ desc: getText("settings.activeLineScale.label", {}, "Active line scale (%)"), info: getText("settings.activeLineScale.desc", {}, "Size ratio between the active line and surrounding lines (100% disables zoom)."), key: "active-line-scale", type: ConfigAdjust, min: activeLineScaleLimit.min, max: activeLineScaleLimit.max, step: activeLineScaleLimit.step },
 		{ desc: getText("settings.fontFamily.label"), info: getText("settings.fontFamily.desc"), key: "font-family", type: ConfigComboBox, placeholder: getText("settings.fontFamily.placeholder") || "Default (Spotify)", options: FONT_PRESETS },
 		{ desc: getText("settings.alignment.label"), key: "alignment", type: ConfigSelection, options: { left: getText("settings.alignment.options.left"), center: getText("settings.alignment.options.center"), right: getText("settings.alignment.options.right") } },
+		{
+			desc: getText("settings.splitArtworkLayout.label", {}, "Split Layout (Artwork Left – Lyrics Right)"),
+			info: getText("settings.splitArtworkLayout.desc", {}, "Automatically show the album artwork deck on the left when the Right Sidebar is closed, or force it on/off."),
+			key: "split-artwork-layout",
+			type: ConfigSelection,
+			options: {
+				auto: getText("settings.splitArtworkLayout.options.auto", {}, "Auto (when Right Sidebar is closed)"),
+				always: getText("settings.splitArtworkLayout.options.always", {}, "Always On"),
+				off: getText("settings.splitArtworkLayout.options.off", {}, "Off (Single Column)"),
+			},
+		},
+		{
+			desc: getText("settings.artworkControlsMode.label", {}, "Artwork Controls & Bars"),
+			info: getText("settings.artworkControlsMode.desc", {}, "Keep playback controls visible, auto-hide and smoothly center the artwork until hovered, or always show only artwork and track info."),
+			key: "artwork-controls-mode",
+			type: ConfigSelection,
+			options: {
+				show: getText("settings.artworkControlsMode.options.show", {}, "Always Show"),
+				auto: getText("settings.artworkControlsMode.options.auto", {}, "Auto-hide (Hover to reveal)"),
+				hide: getText("settings.artworkControlsMode.options.hide", {}, "Minimal (Artwork & Info only)"),
+			},
+		},
+		{
+			desc: getText("settings.showProviderCredit.label", {}, "Show Provider Attribution"),
+			info: getText("settings.showProviderCredit.desc", {}, "Display lyrics provider and writer credits at the bottom of the lyrics view."),
+			key: "show-provider-credit",
+			type: ConfigSlider,
+		},
 		{ desc: getText("settings.fullscreenKey.label"), key: "fullscreen-key", type: ConfigHotkey },
 	];
 
@@ -911,6 +998,9 @@ const ConfigHelper = () => {
 		
 		// Persist to both storages for all settings (survive spicetify apply)
 		ConfigUtils.setPersisted(`${APP_NAME}:visual:${name}`, value);
+		if (name === "split-artwork-layout") {
+			ConfigUtils.setPersisted(`${APP_NAME}:visual:split-layout-mode`, value);
+		}
 		if (name.startsWith("ui-") && typeof Utils !== "undefined" && Utils.syncUiThemeVariables) {
 			Utils.syncUiThemeVariables(CONFIG.visual);
 		}
@@ -947,19 +1037,74 @@ const ConfigHelper = () => {
 				)
 			);
 			break;
-		case "background":
-			const bgSettings = [
+		case "background": {
+			const kawarpSettings = [
+				{
+					desc: getText("settings.kawarpBackground.label", {}, "Kawarp Animated Background"),
+					key: "kawarp-background",
+					type: ConfigSlider,
+					info: getText("settings.kawarpBackground.desc", {}, "WebGL2 fluid shader background extracted from the current album art (yields to Video Background when active)."),
+				},
+				{ desc: getText("settings.kawarpBlur.label", {}, "Background Blur (px):"), key: "kawarp-blur", type: ConfigAdjust, min: 0, max: 40, step: 1, when: () => CONFIG.visual["kawarp-background"] },
+				{ desc: getText("settings.kawarpBrightness.label", {}, "Background Brightness (%):"), key: "kawarp-brightness", type: ConfigAdjust, min: 0, max: 200, step: 5, when: () => CONFIG.visual["kawarp-background"] },
+				{ desc: getText("settings.kawarpWarpIntensity.label", {}, "Warp Intensity (%):"), key: "kawarp-warp-intensity", type: ConfigAdjust, min: 0, max: 100, step: 5, when: () => CONFIG.visual["kawarp-background"] },
+				{ desc: getText("settings.kawarpAnimationSpeed.label", {}, "Animation Speed (%):"), key: "kawarp-animation-speed", type: ConfigAdjust, min: 0, max: 400, step: 10, when: () => CONFIG.visual["kawarp-background"] },
+				{ desc: getText("settings.kawarpSaturation.label", {}, "Saturation (%):"), key: "kawarp-saturation", type: ConfigAdjust, min: 0, max: 300, step: 10, when: () => CONFIG.visual["kawarp-background"] },
+				{ desc: getText("settings.kawarpScale.label", {}, "Scale (%):"), key: "kawarp-scale", type: ConfigAdjust, min: 10, max: 400, step: 5, when: () => CONFIG.visual["kawarp-background"] },
+				{ desc: getText("settings.kawarpContrast.label", {}, "Contrast (%):"), key: "kawarp-contrast", type: ConfigAdjust, min: 0, max: 200, step: 5, when: () => CONFIG.visual["kawarp-background"] },
+				{
+					desc: getText("settings.kawarpDithering.label", {}, "Anti-banding Dithering"),
+					key: "kawarp-dithering",
+					type: ConfigSlider,
+					info: getText("settings.kawarpDithering.desc", {}, "Apply subtle triangular IGN dithering to eliminate 8-bit gradient color banding."),
+					when: () => CONFIG.visual["kawarp-background"],
+				},
+				{
+					desc: getText("settings.kawarpReset.label", {}, "Reset Kawarp Presets"),
+					info: getText("settings.kawarpReset.desc", {}, "Restore all Kawarp shader parameters to their recommended defaults."),
+					key: "kawarp-reset",
+					text: getText("settings.kawarpReset.button", {}, "Reset Defaults"),
+					type: ConfigButton,
+					when: () => CONFIG.visual["kawarp-background"],
+					onChange: () => {
+						const defaults = window.KAWARP_DEFAULTS || {
+							"kawarp-blur": 27,
+							"kawarp-brightness": 50,
+							"kawarp-warp-intensity": 80,
+							"kawarp-animation-speed": 50,
+							"kawarp-saturation": 200,
+							"kawarp-scale": 100,
+							"kawarp-contrast": 200,
+							"kawarp-dithering": true,
+						};
+						for (const [k, v] of Object.entries(defaults)) {
+							CONFIG.visual[k] = v;
+							ConfigUtils.setPersisted(`${APP_NAME}:visual:${k}`, v);
+						}
+						lyricContainerUpdate?.();
+						Spicetify?.showNotification?.(getText("settings.kawarpReset.button", {}, "Reset Defaults"), false, 1500);
+					},
+				},
+			];
+			const videoBgSettings = [
 				{ desc: getText("settings.videoBackground.label"), key: "video-background", type: ConfigSlider, info: getText("settings.videoBackground.desc") },
 				{ desc: getText("settings.videoBackgroundScale.label"), key: "video-background-scale", type: ConfigAdjust, min: 1, max: 2, step: 0.1, defaultValue: 1.1 },
 				{ desc: getText("settings.videoBackgroundDim.label"), key: "video-background-dim", type: ConfigAdjust, min: 0, max: 100, step: 10, defaultValue: 50 },
-				{ desc: getText("settings.videoBackgroundBlur.label") || "Độ mờ Video", key: "video-background-blur", type: ConfigAdjust, min: 0, max: 80, step: 2, defaultValue: 0 },
-				{ desc: getText("settings.videoBackgroundFullscreen.label") || "Bao phủ toàn bộ cửa sổ", key: "video-background-fullscreen", type: ConfigSlider, info: getText("settings.videoBackgroundFullscreen.desc") || "Cho phép video nền tràn ra toàn bộ cửa sổ Spotify thay vì chỉ ở khung lời nhạc." },
+				{ desc: getText("settings.videoBackgroundBlur.label") || "Video Blur", key: "video-background-blur", type: ConfigAdjust, min: 0, max: 80, step: 2, defaultValue: 0 },
+				{ desc: getText("settings.videoBackgroundFullscreen.label") || "Cover entire window", key: "video-background-fullscreen", type: ConfigSlider, info: getText("settings.videoBackgroundFullscreen.desc") },
+			];
+			const generalBgSettings = [
 				{ desc: getText("settings.transparentBackground.label"), key: "transparent-background", type: ConfigSlider, info: getText("settings.transparentBackground.desc") },
 				{ desc: getText("settings.noise.label"), key: "noise", type: ConfigSlider },
 				{ desc: getText("settings.backgroundBrightness.label"), key: "background-brightness", type: ConfigAdjust, min: 0, max: 100, step: 10 },
 			];
-			content = react.createElement(OptionList, { items: bgSettings, onChange });
+			content = react.createElement("div", null,
+				react.createElement(CollapsibleSection, { title: getText("sections.kawarpBackground", {}, "Kawarp Animated Background") }, react.createElement(OptionList, { items: kawarpSettings, onChange })),
+				react.createElement(CollapsibleSection, { title: getText("sections.videoBackground", {}, "Video Background"), defaultOpen: false }, react.createElement(OptionList, { items: videoBgSettings, onChange })),
+				react.createElement(CollapsibleSection, { title: getText("sections.generalBackground", {}, "General Background"), defaultOpen: false }, react.createElement(OptionList, { items: generalBgSettings, onChange }))
+			);
 			break;
+		}
 		case "appearance": {
 			const appearanceSettings = [
 				{ desc: getText("contextMenu.lyricPos"), key: "lyric-position", type: ConfigRange, min: 0, max: 100, step: 5 },
@@ -995,12 +1140,12 @@ const ConfigHelper = () => {
 				react.createElement(CollapsibleSection, { title: getText("sections.aboutAndUpdates") },
 					react.createElement("div", { className: "lp-update-card" },
 						react.createElement("div", null,
-							react.createElement("div", { className: "lp-update-title" }, `Lyric Plus Translate v${window.UpdateService?.CURRENT_VERSION || "1.9.7"}`),
+							react.createElement("div", { className: "lp-update-title" }, `Lyrics Plus Translate v${window.UpdateService?.CURRENT_VERSION || "1.9.7"}`),
 							react.createElement("div", { className: "lp-update-sub" }, getText("settings.updateAppSubtitle"))
 						),
 						react.createElement("button", {
 							type: "button",
-							className: "lp-btn lp-btn-primary",
+							className: "lp-btn lp-btn-secondary",
 							onClick: () => {
 								if (window.UpdateService?.checkForUpdates) {
 									window.UpdateService.checkForUpdates(false);

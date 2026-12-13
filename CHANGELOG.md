@@ -5,6 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - 2026-12-13
+
+### Added
+
+- **Word-by-Word Karaoke Engine & AMLL TTML Provider**: Added `TTMLParser` and `ProviderAMLL` with ISRC and normalized title/artist lookup against `AMLL-TTML-DB` (backed by a 24-hour IndexedDB index cache and background preloading). Word-level karaoke now works across AMLL, `lrc.red` (`Lyricsfile`, TTML, LRC), Musixmatch richsync, LRCLIB, and local Enhanced LRC files, automatically preferring Karaoke over line-synced over unsynced lyrics. Rendering uses a 60fps CSS alpha-mask wipe (`--word-mask-start`/`--word-mask-end`, `mask-clip: no-clip`) that preserves Japanese `<ruby>` Furigana (`0.46em`, weight `600`) with tempo-adaptive vertical lift and rebound.
+- **Split Artwork Panel & Control Modes**: Added a two-column split layout (`ArtworkPanel`) defaulting to `Always On` alongside `Auto` and `Off` options, a localized toolbar toggle button, responsive `@container (max-width: 980px)` scaling, and a centered artwork fallback when lyrics are unavailable. The panel displays clickable track, artist, and album links, heart button, seek bar, volume slider, and borderless controls in three modes: `Auto-hide` (default on hover), `Always Show`, and `Minimal` (glides to center and aligns `Artist • Album` with FLIP animation).
+- **Kawarp WebGL2 Animated Background**: Added `KawarpBackground` with Dual Kawase blur, FBM warp, and IGN dithering generated from the current track artwork. Settings -> Background includes sliders and direct numeric inputs for blur, brightness, warp intensity, animation speed, saturation, scale, contrast, dithering, and reset, and Kawarp yields automatically whenever Video Background is active.
+- **Duet & Backing Vocals Layout**: Parsed `ttm:agent`, `v1`/`v2`/`v1000` voice tags, `x-bg`, and inline parenthesized backing segments (skipping `<rp>/<rt>` Furigana parentheses) to align duet singers on opposite sides with speaker badges and indented backing vocals.
+- **Word-Synced Manual Search & Studio Editor**: Updated `ManualSearchModal` to query AMLL, `lrc.red`, LRCLIB, and Musixmatch while tagging actual lyric types (`Karaoke` vs `Synced`). Updated `LyricsEditorModal` and `Utils.realignEditedLine` to preserve word timestamps across text edits and display clean `Kanji[kana]` notation for `<ruby>` Furigana lines.
+- **Dynamic Active Line Scale & Footer Attribution Toggle**: Added a `100%–135%` active line scale setting and an option to show or hide the footer provider credit.
+
+### Changed
+
+- **Synced Lyrics & Spring Scroll Overhaul**: Decoupled 60fps playback polling (`useDiscreteSyncedState`) from React re-renders, switched to a single-column flow layout with edge fade masks and free-wheel auto-snap, and added analytic spring scrolling, Cascade Wave WAAPI motion, 3-tier GPU blur, and offscreen culling. Updated the 4-beat `IdlingIndicator` to pause smoothly and reset on seek, and kept line-by-line `Synced` mode at `scale(1)` without text-shadow pop.
+- **Local Conversion Libraries Updated**: Replaced `aromanize@0.1.5` with `koroman@1.0.16` for phonological Korean Revised Romanization, updated `pinyin-pro` to `v3.29.5` (with lazy jsDelivr + `CacheStorage` loading for `@pinyin-pro/data@1.3.1/json/modern.json`), and updated `opencc-js` to `v1.4.2`.
+- **Provider Fetching, Cache Hydration & Gemini Recovery**: Added per-provider timeouts and parallel wave auto-fetch, synchronous L1 RAM cache lookups (`CacheManager.getSync`) paired with parallel L2 IndexedDB preloading in `TranslationCoordinator`, and response-mode-aware JSON recovery (`extractGeminiJson`) in `GeminiClient`.
+- **User-Config Installer Paths**: Updated `install.ps1` and `uninstall.ps1` to resolve Spicetify's active user config `CustomApps` directory via `spicetify -c` (`%APPDATA%\spicetify\CustomApps`), preventing `spicetify upgrade` from overwriting custom files while keeping legacy `%LOCALAPPDATA%` cleanup safe for vanilla `lyrics-plus`.
+- **UI & Modal Refinements**: Added a toggle switch component, unified SVG status icons in Conversions and Video Settings modals, refined custom hover/borderless button styling, normalized Kawarp animation speed defaults (`0.5`), and updated dialog sizing for Spicetify `v2.46.x`.
+
+### Fixed
+
+- **Fast Word-by-Word Transitions & GPU Layer Stability**: Added an `8ms` `useTrackPosition` polling gate, folded standalone whitespace tokens (`foldWhitespaceTokens`) to eliminate stalls from Musixmatch space tokens, switched word sweep pacing to linear-into-ease-out (`300–520ms`) with a continuous cross-word gradient bridge (`<= 90ms`), kept finished `.is-sung` words on GPU mask layers, and fixed the `<ruby>` Furigana vertical layout jump.
+- **Track Matching & Cross-Script Fallbacks**: Added Kana-to-Romaji query fallback and word-boundary artist validation across AMLL, LRCLIB, `lrc.red`, NetEase, and Musixmatch, and invalidated stale NetEase v2 cache entries.
+- **Scrollbar Leak, Peek Sidebar & `v2.46.7` Compatibility**: Scoped `.os-scrollbar-vertical` hiding strictly to `.main-view-container:has(.lyrics-lyricsContainer-LyricsContainer)`, added `MutationObserver` and `ResizeObserver` handling for Spotify `1.2.76`+ peek Right Sidebar toggles, fixed transparent right/bottom overhang on `v2.46.7` `.GenericModal.spicetify-popup` modals, and replaced `typeof === "function"` checks with truthy checks for `React.memo` components (`ArtworkPanel`, `KawarpBackground`).
+
 ## [1.9.7] - 2026-11-13
 
 ### Changed

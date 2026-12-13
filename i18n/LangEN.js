@@ -35,6 +35,7 @@ window.LANG_EN = {
     "serviceOrder": "Service Order & Toggle",
     "corsProxy": "CORS Proxy Template",
     "videoBackground": "Video Background",
+    "kawarpBackground": "Kawarp Animated Background",
     "generalBackground": "General Background",
     "appearanceColors": "Colors",
     "appearanceButton": "Button Style",
@@ -62,6 +63,10 @@ window.LANG_EN = {
       "label": "Font size",
       "desc": "(or Ctrl + Mouse scroll in main app)"
     },
+    "activeLineScale": {
+      "label": "Active line scale (%)",
+      "desc": "Size ratio between the active line and surrounding lines (100% disables zoom)."
+    },
     "fontFamily": {
       "label": "Font family",
       "desc": "Custom font for lyrics (leave blank for Spotify default).",
@@ -74,6 +79,28 @@ window.LANG_EN = {
         "center": "Center",
         "right": "Right"
       }
+    },
+    "splitArtworkLayout": {
+      "label": "Split Layout (Artwork Left – Lyrics Right)",
+      "desc": "Automatically show the album artwork deck on the left when the Right Sidebar is closed, or force it on/off.",
+      "options": {
+        "auto": "Auto (when Right Sidebar is closed)",
+        "always": "Always On",
+        "off": "Off (Single Column)"
+      }
+    },
+    "artworkControlsMode": {
+      "label": "Artwork Controls & Bars",
+      "desc": "Keep playback controls visible, auto-hide and smoothly center the artwork until hovered, or always show only artwork and track info.",
+      "options": {
+        "show": "Always Show",
+        "auto": "Auto-hide (Hover to reveal)",
+        "hide": "Minimal (Artwork & Info only)"
+      }
+    },
+    "showProviderCredit": {
+      "label": "Show Provider Attribution",
+      "desc": "Display lyrics provider and writer credits at the bottom of the lyrics view."
     },
     "fullscreenKey": {
       "label": "Fullscreen hotkey"
@@ -149,6 +176,40 @@ window.LANG_EN = {
     "backgroundBrightness": {
       "label": "Background brightness"
     },
+    "kawarpBackground": {
+      "label": "Kawarp Animated Background",
+      "desc": "WebGL2 fluid shader background extracted from the current album art (yields to Video Background when active)."
+    },
+    "kawarpBlur": {
+      "label": "Background Blur (px):"
+    },
+    "kawarpBrightness": {
+      "label": "Background Brightness (%):"
+    },
+    "kawarpWarpIntensity": {
+      "label": "Warp Intensity (%):"
+    },
+    "kawarpAnimationSpeed": {
+      "label": "Animation Speed (%):"
+    },
+    "kawarpSaturation": {
+      "label": "Saturation (%):"
+    },
+    "kawarpScale": {
+      "label": "Scale (%):"
+    },
+    "kawarpContrast": {
+      "label": "Contrast (%):"
+    },
+    "kawarpDithering": {
+      "label": "Anti-banding Dithering",
+      "desc": "Apply subtle triangular IGN dithering to eliminate 8-bit gradient color banding."
+    },
+    "kawarpReset": {
+      "label": "Reset Kawarp Presets",
+      "desc": "Restore all Kawarp shader parameters to their recommended defaults.",
+      "button": "Reset Defaults"
+    },
     "videoBackground": {
       "label": "Video Background",
       "desc": "Enable synchronized YouTube video background."
@@ -173,29 +234,29 @@ window.LANG_EN = {
       "desc": "Enable detailed console logging for troubleshooting. Shows lyrics processing, translation requests, and timing info."
     },
     "jaDetectThreshold": {
-      "label": "Text convertion: Japanese Detection threshold (Advanced)",
-      "desc": "Checks if whenever Kana is dominant in lyrics..."
+      "label": "Text conversion: Japanese detection threshold",
+      "desc": "Threshold used to detect when Kana script is dominant in lyrics."
     },
     "hansDetectThreshold": {
-      "label": "Text convertion: Tradition-Simplified Detection threshold (Advanced)",
-      "desc": "Checks if whenever Traditional or Simplified is dominant..."
+      "label": "Text conversion: Traditional–Simplified threshold",
+      "desc": "Threshold used to distinguish Traditional and Simplified Chinese characters."
     },
     "musixmatchLanguage": {
-      "label": "Musixmatch Translation Language.",
-      "desc": "Choose the language you want to translate the lyrics to..."
+      "label": "Musixmatch Translation Language",
+      "desc": "Target language for Musixmatch built-in translations."
     },
     "clearMemoryCache": {
       "label": "Clear Memory Cache",
-      "desc": "Loaded lyrics are cached in memory...",
+      "desc": "Lyrics are cached in memory for faster switching.",
       "button": "Clear memory cache"
     },
     "uiSwitchOnColor": {
       "label": "Toggle active color",
-      "desc": "Color of enabled circular toggle buttons."
+      "desc": "Color of enabled toggle switches."
     },
     "uiSwitchOffColor": {
       "label": "Toggle inactive color",
-      "desc": "Color of disabled/inactive circular toggle buttons."
+      "desc": "Color of disabled/inactive toggle switches."
     },
     "uiAccentColor": {
       "label": "Accent/hover outline color",
@@ -256,9 +317,10 @@ window.LANG_EN = {
   },
   "providers": {
     "local": { "name": "local", "desc": "Provide lyrics from cache/local files loaded from previous Spotify sessions." },
-    "lrcred": { "name": "lrc.red", "desc": "Lyrics from <a href=\"https://lrc.red\" target=\"_blank\" rel=\"noopener noreferrer\">lrc.red</a>. Supports synced and unsynced lyrics." },
+    "amll": { "name": "AMLL TTML", "desc": "Word-synced TTML lyrics from <a href=\"https://github.com/amll-dev/amll-ttml-db\" target=\"_blank\" rel=\"noopener noreferrer\">AMLL-TTML-DB</a>. Excellent word-by-word timing for Japanese, Chinese, and global tracks." },
+    "lrcred": { "name": "lrc.red", "desc": "Lyrics from <a href=\"https://lrc.red\" target=\"_blank\" rel=\"noopener noreferrer\">lrc.red</a>. Supports word-synced (karaoke), synced, and unsynced lyrics." },
     "musixmatch": { "name": "musixmatch", "desc": "Fully compatible with Spotify. Requires a token from the official Musixmatch app. If lyrics fail to load, refresh the token via the <code>Refresh Token</code> button. A CORS proxy may be required." },
-    "lrclib": { "name": "lrclib", "desc": "Lyrics sourced from lrclib.net. Supports both synced and unsynced lyrics. Free and open-source." },
+    "lrclib": { "name": "lrclib", "desc": "Lyrics sourced from lrclib.net. Supports word-synced (karaoke), synced, and unsynced lyrics. Free and open-source." },
     "spotify": { "name": "spotify", "desc": "Lyrics sourced from the official Spotify API." },
     "netease": { "name": "NetEase", "desc": "Lyrics sourced from NetEase Cloud Music. Excellent coverage for indie JP/KR/CN artists. Optional: session Cookie from music.163.com may improve results." }
   },
@@ -394,6 +456,8 @@ window.LANG_EN = {
     "editLyrics": "Edit Lyrics & Translation",
     "conversion": "Conversion",
     "adjustments": "Adjustments",
+    "showArtwork": "Show Artwork",
+    "hideArtwork": "Hide Artwork",
     "videoSettings": "Video settings",
     "cacheLyrics": "Cache lyrics",
     "lyricsCached": "Lyrics cached",
@@ -456,6 +520,8 @@ window.LANG_EN = {
     "placeholder": "Search by song title, artist, or romaji...",
     "search": "Search",
     "all": "All",
+    "wordByWord": "Word-by-Word",
+    "wordBadge": "Word-by-Word",
     "searching": "Searching across providers…",
     "failed": "Search failed",
     "noResults": "No lyrics found across any provider. Try searching by original name or romaji.",

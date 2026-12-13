@@ -36,6 +36,7 @@ window.LANG_VI = {
     "serviceOrder": "Thứ tự Dịch vụ",
     "corsProxy": "CORS Proxy Template",
     "videoBackground": "Video Background",
+    "kawarpBackground": "Nền động Kawarp (WebGL2)",
     "generalBackground": "Nền chung",
     "appearanceColors": "Màu sắc Giao diện",
     "appearanceButton": "Kiểu Nút",
@@ -63,6 +64,10 @@ window.LANG_VI = {
       "label": "Cỡ chữ",
       "desc": "(Hoặc giữ Ctrl + lăn chuột trong màn hình lyrics)"
     },
+    "activeLineScale": {
+      "label": "Tỷ lệ dòng đang hát (%)",
+      "desc": "Độ phóng to của dòng đang hát so với các dòng xung quanh (100% để tắt hiệu ứng)."
+    },
     "fontFamily": {
       "label": "Phông chữ",
       "desc": "Tùy chỉnh phông chữ lời bài hát (để trống để dùng mặc định).",
@@ -75,6 +80,28 @@ window.LANG_VI = {
         "center": "Giữa",
         "right": "Phải"
       }
+    },
+    "splitArtworkLayout": {
+      "label": "Bố cục 2 cột (Artwork trái – Lyric phải)",
+      "desc": "Tự động hiện cột Artwork bên trái khi đóng Right Sidebar, hoặc ép luôn bật / tắt.",
+      "options": {
+        "auto": "Tự động (khi đóng Right Sidebar)",
+        "always": "Luôn bật",
+        "off": "Tắt (1 cột)"
+      }
+    },
+    "artworkControlsMode": {
+      "label": "Thanh & nút điều khiển Artwork",
+      "desc": "Luôn hiện nút phát/âm lượng, tự ẩn và trượt Artwork vào giữa (rê chuột để hiện lại), hoặc chỉ hiện Artwork và tên bài/ca sĩ/album.",
+      "options": {
+        "show": "Luôn hiện đầy đủ",
+        "auto": "Tự ẩn (Rê chuột để hiện lại)",
+        "hide": "Tối giản (Chỉ Artwork & Thông tin)"
+      }
+    },
+    "showProviderCredit": {
+      "label": "Hiển thị nguồn lời bài hát",
+      "desc": "Hiện thông tin nguồn cung cấp lời bài hát và tác giả ở cuối màn hình."
     },
     "fullscreenKey": {
       "label": "Phím tắt Toàn màn hình"
@@ -150,6 +177,40 @@ window.LANG_VI = {
     "backgroundBrightness": {
       "label": "Độ sáng nền"
     },
+    "kawarpBackground": {
+      "label": "Nền động Kawarp (Artwork Blur)",
+      "desc": "Nền chuyển động chất lỏng WebGL2 trích xuất từ ảnh bìa bài hát (tự nhường cho Video Background khi bật)."
+    },
+    "kawarpBlur": {
+      "label": "Độ mờ nền (px):"
+    },
+    "kawarpBrightness": {
+      "label": "Độ sáng nền (%):"
+    },
+    "kawarpWarpIntensity": {
+      "label": "Độ uốn sóng (Warp %):"
+    },
+    "kawarpAnimationSpeed": {
+      "label": "Tốc độ chuyển động (%):"
+    },
+    "kawarpSaturation": {
+      "label": "Độ bão hòa màu (%):"
+    },
+    "kawarpScale": {
+      "label": "Tỷ lệ phóng (%):"
+    },
+    "kawarpContrast": {
+      "label": "Độ tương phản (%):"
+    },
+    "kawarpDithering": {
+      "label": "Khử vệt màu (Dithering)",
+      "desc": "Phủ nhiễu mịn IGN giúp triệt tiêu hiện tượng phân dải màu trên vùng chuyển sắc tối."
+    },
+    "kawarpReset": {
+      "label": "Khôi phục mặc định Kawarp",
+      "desc": "Đưa toàn bộ thông số Kawarp về mức chuẩn ban đầu.",
+      "button": "Đặt lại mặc định"
+    },
     "videoBackground": {
       "label": "Video Background",
       "desc": "Bật hình nền bằng video."
@@ -192,11 +253,11 @@ window.LANG_VI = {
     },
     "uiSwitchOnColor": {
       "label": "Màu công tắc khi bật",
-      "desc": "Màu của nút công tắc tròn khi ở trạng thái kích hoạt."
+      "desc": "Màu của nút gạt bật/tắt khi ở trạng thái kích hoạt."
     },
     "uiSwitchOffColor": {
       "label": "Màu công tắc khi tắt",
-      "desc": "Màu của nút công tắc tròn khi ở trạng thái tắt/không kích hoạt."
+      "desc": "Màu của nút gạt bật/tắt khi ở trạng thái tắt."
     },
     "uiAccentColor": {
       "label": "Màu viền nổi bật (Hover)",
@@ -387,6 +448,8 @@ window.LANG_VI = {
     "editLyrics": "Chỉnh sửa Lời & Bản dịch",
     "conversion": "Chuyển đổi",
     "adjustments": "Tinh chỉnh",
+    "showArtwork": "Hiện cột Artwork",
+    "hideArtwork": "Ẩn cột Artwork",
     "videoSettings": "Cài đặt Video",
     "cacheLyrics": "Lưu Cache Lời",
     "lyricsCached": "Đã lưu Cache",
@@ -406,9 +469,10 @@ window.LANG_VI = {
   },
   "providers": {
     "local": { "name": "local", "desc": "Cung cấp lời bài hát từ cache/tệp cục bộ đã tải ở các phiên Spotify trước." },
-    "lrcred": { "name": "lrc.red", "desc": "Lời bài hát từ <a href=\"https://lrc.red\" target=\"_blank\" rel=\"noopener noreferrer\">lrc.red</a>. Hỗ trợ synced và unsynced." },
+    "amll": { "name": "AMLL TTML", "desc": "Lời bài hát TTML đồng bộ từng chữ từ <a href=\"https://github.com/amll-dev/amll-ttml-db\" target=\"_blank\" rel=\"noopener noreferrer\">AMLL-TTML-DB</a>. Độ chuẩn từng âm/từ cao cho nhạc Nhật, Trung và quốc tế." },
+    "lrcred": { "name": "lrc.red", "desc": "Lời bài hát từ <a href=\"https://lrc.red\" target=\"_blank\" rel=\"noopener noreferrer\">lrc.red</a>. Hỗ trợ karaoke từng chữ, synced và unsynced." },
     "musixmatch": { "name": "musixmatch", "desc": "Tương thích đầy đủ với Spotify. Cần token từ ứng dụng Musixmatch chính thức. Nếu lỗi tải lời, hãy bấm <code>Refresh token</code>. Có thể cần CORS proxy." },
-    "lrclib": { "name": "lrclib", "desc": "Lời bài hát từ lrclib.net. Hỗ trợ cả synced và unsynced, miễn phí và mã nguồn mở." },
+    "lrclib": { "name": "lrclib", "desc": "Lời bài hát từ lrclib.net. Hỗ trợ karaoke từng chữ, synced và unsynced, miễn phí và mã nguồn mở." },
     "spotify": { "name": "spotify", "desc": "Lời bài hát từ Spotify API chính thức." },
     "netease": { "name": "NetEase", "desc": "Lời bài hát từ NetEase Cloud Music. Phủ sóng tốt cho các nghệ sĩ Indie JP/KR/CN. Tùy chọn: Cookie phiên bản web (music.163.com) có thể cải thiện kết quả." }
   },
@@ -457,6 +521,8 @@ window.LANG_VI = {
     "placeholder": "Tìm theo tên bài hát, nghệ sĩ hoặc romaji...",
     "search": "Tìm",
     "all": "Tất cả",
+    "wordByWord": "Từng chữ",
+    "wordBadge": "Từng chữ",
     "searching": "Đang tìm kiếm trên các nguồn…",
     "failed": "Tìm kiếm thất bại",
     "noResults": "Không tìm thấy kết quả nào từ các nguồn. Hãy thử tìm bằng tên gốc hoặc romaji.",

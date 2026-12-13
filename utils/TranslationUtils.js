@@ -66,7 +66,14 @@ const TranslationUtils = {
 
         // Process each line to determine what to display
         const processedLyrics = originalLyrics.map((line, i) => {
-            const originalText = line?.text || '';
+            const originalText =
+                typeof line?.originalText === "string" && line.originalText
+                    ? line.originalText
+                    : typeof line?.text === "string"
+                      ? line.text
+                      : Array.isArray(line?.text)
+                        ? line.text.map((w) => w?.word || "").join("")
+                        : "";
             const rawTrans1 = mode1?.[i];
             const rawTrans2 = mode2?.[i];
             

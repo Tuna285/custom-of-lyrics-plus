@@ -43,14 +43,39 @@ const LyricsEditorModal = (() => {
             );
             const m1 = mode1List?.[i]?.text ?? "";
             const m2 = mode2List?.[i]?.text ?? "";
+            const m1Str = typeof m1 === "string" ? m1 : Utils.extractPlainText(m1);
+            const m2Str = typeof m2 === "string" ? m2 : Utils.extractPlainText(m2);
+            const m1HasRuby = /<ruby>/i.test(m1Str);
+            const m2HasRuby = /<ruby>/i.test(m2Str);
+            const m1Editable = m1HasRuby ? rubyHtmlToEditable(m1Str) : m1Str;
+            const m2Editable = m2HasRuby ? rubyHtmlToEditable(m2Str) : m2Str;
             return {
                 id: nextRowId(),
                 timeStr: hasMs ? formatTimestampStr(startMs) : "",
                 origText: origText || "",
-                mode1Text: typeof m1 === "string" ? m1 : Utils.extractPlainText(m1),
-                mode2Text: typeof m2 === "string" ? m2 : Utils.extractPlainText(m2),
+                mode1Text: m1Editable,
+                mode2Text: m2Editable,
+                ...(m1HasRuby ? { origMode1Html: m1Str, origMode1Edit: m1Editable } : {}),
+                ...(m2HasRuby ? { origMode2Html: m2Str, origMode2Edit: m2Editable } : {}),
+                sourceLine: line || null,
             };
         });
+    }
+
+    function rubyHtmlToEditable(str) {
+        if (!str || typeof str !== "string" || !/<ruby>/i.test(str)) return str || "";
+        return str.replace(
+            /<ruby>([\s\S]*?)(?:<rp>[\s\S]*?<\/rp>)*<rt>([\s\S]*?)<\/rt>(?:<rp>[\s\S]*?<\/rp>)*<\/ruby>/gi,
+            "$1[$2]"
+        );
+    }
+
+    function editableToRubyHtml(str) {
+        if (!str || typeof str !== "string") return "";
+        return str.replace(
+            /([^\u3040-\u309F\s\[\]<>.,!?。、．，！？「」『』（）・]+)\[([^\[\]\n]+)\]/g,
+            "<ruby>$1<rp>(</rp><rt>$2</rt><rp>)</rp></ruby>"
+        );
     }
 
     function rowsToLrcText(rows) {
@@ -64,65 +89,111 @@ const LyricsEditorModal = (() => {
 
     function lrcTextToRows(lrcText, prevRows = []) {
         const rawLines = String(lrcText || "").replace(/\r\n/g, "\n").split("\n");
-        const parsed = [];
+        const candidates = [];
         for (const rawLine of rawLines) {
             const trimmed = rawLine.trim();
             if (!trimmed) continue;
             // Skip metadata headers like [ti:...], [ar:...]
             if (/^\[[a-zA-Z]+:.+\]$/.test(trimmed)) continue;
             const timeMatch = trimmed.match(/^\[(\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?)\]\s*(.*)$/);
-            const idx = parsed.length;
-            const prev = prevRows[idx];
-            if (timeMatch) {
-                parsed.push({
-                    id: prev?.id || nextRowId(),
-                    timeStr: timeMatch[1],
-                    origText: timeMatch[2] || "",
-                    mode1Text: prev?.mode1Text || "",
-                    mode2Text: prev?.mode2Text || "",
-                });
-            } else {
-                parsed.push({
-                    id: prev?.id || nextRowId(),
-                    timeStr: "",
-                    origText: trimmed,
-                    mode1Text: prev?.mode1Text || "",
-                    mode2Text: prev?.mode2Text || "",
-                });
-            }
+            candidates.push(
+                timeMatch
+                    ? { timeStr: timeMatch[1], origText: timeMatch[2] || "" }
+                    : { timeStr: "", origText: trimmed }
+            );
         }
-        return parsed;
+
+        const usedPrev = new Set();
+        const sameLength = candidates.length === prevRows.length;
+        return candidates.map((cand, idx) => {
+            let matchIdx = -1;
+            const direct = prevRows[idx];
+            if (direct && !usedPrev.has(idx) && (sameLength || direct.origText === cand.origText || (cand.timeStr && direct.timeStr === cand.timeStr))) {
+                matchIdx = idx;
+            } else {
+                matchIdx = prevRows.findIndex((p, pIdx) => !usedPrev.has(pIdx) && p.origText === cand.origText);
+                if (matchIdx === -1 && cand.timeStr) {
+                    matchIdx = prevRows.findIndex((p, pIdx) => !usedPrev.has(pIdx) && p.timeStr === cand.timeStr);
+                }
+            }
+            const prev = matchIdx !== -1 ? (usedPrev.add(matchIdx), prevRows[matchIdx]) : null;
+            return {
+                id: prev?.id || nextRowId(),
+                timeStr: cand.timeStr,
+                origText: cand.origText,
+                mode1Text: prev?.mode1Text || "",
+                mode2Text: prev?.mode2Text || "",
+                ...(prev?.origMode1Html ? { origMode1Html: prev.origMode1Html, origMode1Edit: prev.origMode1Edit } : {}),
+                ...(prev?.origMode2Html ? { origMode2Html: prev.origMode2Html, origMode2Edit: prev.origMode2Edit } : {}),
+                sourceLine: prev?.sourceLine || null,
+            };
+        });
     }
 
     function rowsToLyricsPayload(rows, originalProvider) {
         const hasAnyTimestamp = rows.some((r) => parseTimestampMs(r.timeStr) !== null);
         const cleanRows = rows.filter((r) => r.origText.trim() !== "" || parseTimestampMs(r.timeStr) !== null);
 
-        const unsynced = cleanRows.map((r) => ({
-            text: r.origText || "♪",
-            originalText: r.origText || "♪",
-        }));
+        const unsynced = cleanRows.map((r) => {
+            const src = r.sourceLine;
+            return {
+                text: r.origText || "♪",
+                originalText: r.origText || "♪",
+                ...(src?.performer ? { performer: src.performer } : {}),
+                ...(src?.agent ? { agent: src.agent } : {}),
+                ...(src?.agentType ? { agentType: src.agentType } : {}),
+                ...(src?.isBackground ? { isBackground: true } : {}),
+            };
+        });
 
         let synced = null;
+        let karaoke = null;
         if (hasAnyTimestamp) {
-            synced = cleanRows
+            const datedRows = cleanRows
                 .map((r, i) => {
                     const ms = parseTimestampMs(r.timeStr);
                     return {
-                        text: r.origText || "♪",
-                        originalText: r.origText || "♪",
+                        row: r,
                         startTime: ms !== null ? ms : i * 2000,
                     };
                 })
                 .sort((a, b) => a.startTime - b.startTime);
+
+            synced = datedRows.map((item, idx) => {
+                const nextStart = datedRows[idx + 1]?.startTime;
+                return Utils.realignEditedLine(item.row.sourceLine || null, item.row.origText || "♪", item.startTime, nextStart);
+            });
+
+            if (synced.some((l) => Array.isArray(l.words) && l.words.length > 0)) {
+                karaoke = synced.map((l) => ({
+                    startTime: l.startTime,
+                    ...(typeof l.endTime === "number" ? { endTime: l.endTime } : {}),
+                    text: l.words || [{ word: l.text, startTime: l.startTime, endTime: l.endTime ?? l.startTime + 400, time: 400 }],
+                    ...(l.words ? { words: l.words } : {}),
+                    originalText: l.originalText || l.text,
+                    ...(l.performer ? { performer: l.performer } : {}),
+                    ...(l.agent ? { agent: l.agent } : {}),
+                    ...(l.agentType ? { agentType: l.agentType } : {}),
+                    ...(l.isBackground ? { isBackground: true } : {}),
+                    ...(l.bgVocal ? { bgVocal: l.bgVocal } : {}),
+                }));
+            }
         }
 
-        const mode1Lines = cleanRows.map((r) => r.mode1Text || "");
-        const mode2Lines = cleanRows.map((r) => r.mode2Text || "");
+        const col1Ruby = cleanRows.some((r) => Boolean(r.origMode1Html));
+        const col2Ruby = cleanRows.some((r) => Boolean(r.origMode2Html));
+        const serializeModeLine = (text, origHtml, origEdit, isRubyCol) => {
+            const str = text || "";
+            if (origHtml && str === origEdit) return origHtml;
+            return isRubyCol ? editableToRubyHtml(str) : str;
+        };
+        const mode1Lines = cleanRows.map((r) => serializeModeLine(r.mode1Text, r.origMode1Html, r.origMode1Edit, col1Ruby));
+        const mode2Lines = cleanRows.map((r) => serializeModeLine(r.mode2Text, r.origMode2Html, r.origMode2Edit, col2Ruby));
 
         return {
             synced,
             unsynced,
+            karaoke,
             provider: originalProvider || "Custom",
             mode1Lines,
             mode2Lines,
@@ -190,8 +261,8 @@ const LyricsEditorModal = (() => {
                     overflowXPrio: cur.style.getPropertyPriority("overflow-x"),
                 });
                 if (isShell) {
-                    cur.style.setProperty("width", "min(980px, 92vw)", "important");
-                    cur.style.setProperty("max-width", "92vw", "important");
+                    cur.style.setProperty("width", "min(1080px, 94vw)", "important");
+                    cur.style.setProperty("max-width", "94vw", "important");
                     cur.style.setProperty("min-width", "0", "important");
                 } else {
                     cur.style.setProperty("width", "100%", "important");

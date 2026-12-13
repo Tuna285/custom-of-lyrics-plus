@@ -8,7 +8,7 @@
   "subfiles": [
     "assets/libs/kuroshiro.min.js",
     "assets/libs/kuroshiro-analyzer-kuromoji.min.js",
-    "assets/libs/aromanize.min.js",
+    "assets/libs/koroman.min.js",
     "assets/libs/opencc.min.js",
     "assets/libs/pinyin-pro.min.js",
     "utils/Namespace.js",
@@ -20,6 +20,7 @@
     "i18n/I18n.js",
     "parsers/LRCParser.js",
     "parsers/Lyricsfile.js",
+    "parsers/TTMLParser.js",
     "utils/Utils.js",
     "services/AdBlocker.js",
     "utils/Config.js",
@@ -36,6 +37,7 @@
     "components/Components.js",
     "providers/ProviderLRCLIB.js",
     "providers/ProviderLRCRed.js",
+    "providers/ProviderAMLL.js",
     "providers/ProviderMusixmatch.js",
     "providers/ProviderNetease.js",
     "providers/Providers.js",
@@ -50,7 +52,9 @@
     "components/ManualSearchModal.js",
     "components/VideoSettingsModal.js",
     "components/LyricsEditorModal.js",
-    "components/VideoBackground.js"
+    "components/VideoBackground.js",
+    "components/KawarpBackground.js",
+    "components/ArtworkPanel.js"
   ],
   "authors": [
     {

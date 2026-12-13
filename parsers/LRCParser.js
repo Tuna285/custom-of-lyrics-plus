@@ -55,40 +55,83 @@ const LRCParser = {
         function parseKaraokeLine(line, startTime) {
             let wordTime = timestampToMs(startTime);
             const karaokeLine = [];
-            const matches = line.matchAll(/(\S+ ?)<([0-9:.]+)>/g);
+            const matches = line.matchAll(/([^<\s]+ ?)<([0-9:.]+)>/g);
             for (const match of matches) {
                 const msTime = timestampToMs(match[2]);
                 if (!isNaN(msTime)) {
-                    karaokeLine.push({ word: match[1], time: msTime - wordTime });
+                    const duration = Math.max(0, msTime - wordTime);
+                    karaokeLine.push({
+                        word: match[1],
+                        startTime: wordTime,
+                        endTime: msTime,
+                        time: duration,
+                    });
                     wordTime = msTime;
                 }
             }
             return karaokeLine;
         }
 
+        const extractVoiceTag = (raw) => {
+            if (typeof raw !== "string") return { text: raw || "", meta: {} };
+            const match = raw.match(/^(v\d+|bg)\s*:\s+(.+)$/i);
+            if (!match) return { text: raw, meta: {} };
+            const tag = match[1].toLowerCase();
+            const rest = match[2].trim();
+            if (tag === "bg") {
+                return { text: rest, meta: { isBackground: true } };
+            }
+            return {
+                text: rest,
+                meta: {
+                    agent: tag,
+                    agentType: tag === "v1000" ? "group" : "person",
+                },
+            };
+        };
+
         for (const [i, line] of lines.entries()) {
             const timeMatch = line.match(syncedTimestamp);
             const time = timeMatch?.[1];
             // Use shared regex to remove ALL timestamps from the text content
-            let lyricContent = line.replace(TIMESTAMP_CLEAN_RE, "").trim();
-            const lyric = lyricContent.replaceAll(/<([0-9:.]+)>/g, "").trim();
+            const strippedContent = line.replace(TIMESTAMP_CLEAN_RE, "").trim();
+            const { text: voiceTrimmedContent, meta: voiceMeta } = extractVoiceTag(strippedContent);
+            let lyricContent = voiceTrimmedContent;
+            const lyric = voiceTrimmedContent.replaceAll(/<([0-9:.]+)>/g, "").trim();
+            const ms = time ? timestampToMs(time) : NaN;
 
-            if (isSynced && time) {
-                const ms = timestampToMs(time);
-                if (!isNaN(ms)) synced.push({ text: lyric || "♪", startTime: ms, originalText: lyric || "♪" });
-            }
-            if (isKaraoke && time) {
+            let karaokeWords = null;
+            if (isKaraoke && time && !isNaN(ms)) {
                 const nextTime = lines[i + 1]?.match(syncedTimestamp)?.[1];
-                const endTime = nextTime || (Spicetify.Player.getDuration() ? Utils.formatTime(Spicetify.Player.getDuration()) : "0:00");
-                // Note: Utils.formatTime dependency needs attention. 
-                // Either pass it in or duplicate a simple helper here to keep this pure.
-                // Decdision: Duplicate simple helper to keep module pure.
-            
+                const durationMs = typeof Spicetify !== "undefined" && Spicetify?.Player?.getDuration ? Spicetify.Player.getDuration() : 0;
+                const endTime = nextTime || (durationMs && typeof Utils !== "undefined" ? Utils.formatTime(durationMs) : "0:00");
+
                 if (!lyricContent.endsWith(">")) lyricContent += `<${endTime}>`;
-                const ms = timestampToMs(time);
-                if (!isNaN(ms)) karaoke.push({ text: parseKaraokeLine(lyricContent, time), startTime: ms, originalText: lyric || "♪" });
+                const parsedWords = parseKaraokeLine(lyricContent, time);
+                if (parsedWords.length) {
+                    karaokeWords = parsedWords;
+                    const lastEnd = parsedWords[parsedWords.length - 1].endTime;
+                    karaoke.push({
+                        text: parsedWords,
+                        words: parsedWords,
+                        startTime: ms,
+                        ...(typeof lastEnd === "number" && lastEnd >= ms ? { endTime: lastEnd } : {}),
+                        originalText: lyric || "♪",
+                        ...voiceMeta,
+                    });
+                }
             }
-            unsynced.push({ text: lyric || "♪", originalText: lyric || "♪" });
+
+            if (isSynced && time && !isNaN(ms)) {
+                synced.push({
+                    text: lyric || "♪",
+                    startTime: ms,
+                    originalText: lyric || "♪",
+                    ...(karaokeWords ? { words: karaokeWords } : {}),
+                    ...voiceMeta,
+                });
+            }
+            unsynced.push({ text: lyric || "♪", originalText: lyric || "♪", ...voiceMeta });
         }
 
         // Sort lyrics by time to prevent order issues

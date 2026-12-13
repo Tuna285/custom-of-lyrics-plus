@@ -55,6 +55,8 @@ function syncConfigWithLocalStorage() {
 	CONFIG.visual["lines-before"] = Number.parseInt(CONFIG.visual["lines-before"]);
 	CONFIG.visual["lines-after"] = Number.parseInt(CONFIG.visual["lines-after"]);
 	CONFIG.visual["font-size"] = Number.parseInt(CONFIG.visual["font-size"]);
+	const parsedActiveScale = Number(CONFIG.visual["active-line-scale"]);
+	CONFIG.visual["active-line-scale"] = Number.isFinite(parsedActiveScale) ? parsedActiveScale : 116;
 	CONFIG.visual["ja-detect-threshold"] = Number.parseInt(CONFIG.visual["ja-detect-threshold"]);
 	CONFIG.visual["hans-detect-threshold"] = Number.parseInt(CONFIG.visual["hans-detect-threshold"]);
 
@@ -104,6 +106,30 @@ let reloadLyrics;
 let refreshMusixmatchTranslation;
 
 const fontSizeLimit = { min: 16, max: 256, step: 4 };
+
+const activeLineScaleLimit = { min: 100, max: 135, step: 2 };
+
+function computeLineScaleVars(rawScalePct, alignment = "center") {
+	const parsed = Number(rawScalePct);
+	const pct = Math.max(
+		activeLineScaleLimit.min,
+		Math.min(activeLineScaleLimit.max, Number.isFinite(parsed) ? parsed : 116)
+	);
+	const inactiveScale = Number((100 / pct).toFixed(4));
+	const hoverScale = Number(((1 + inactiveScale) / 2).toFixed(4));
+	const originX =
+		alignment === "left"
+			? "calc(var(--lyrics-font-size, 32px) * 0.6)"
+			: alignment === "right"
+				? "calc(100% - var(--lyrics-font-size, 32px) * 0.6)"
+				: "center";
+	return {
+		"--lyrics-active-scale": "1",
+		"--lyrics-inactive-scale": String(inactiveScale),
+		"--lyrics-hover-scale": String(hoverScale),
+		"--lyrics-transform-origin": `${originX} center`,
+	};
+}
 
 const thresholdSizeLimit = { min: 0, max: 100, step: 5 };
 
@@ -162,6 +188,13 @@ class LyricsContainer extends react.Component {
 			versionIndex2: 0,
 			isFullscreen: false,
 			isFADMode: false,
+			splitEligible: Boolean(
+				CONFIG.visual["split-artwork-layout"] !== "off" &&
+				CONFIG.visual["split-artwork-layout"] !== false &&
+				typeof document !== "undefined" &&
+				!document.getElementById("fad-lyrics-plus-container") &&
+				(typeof window !== "undefined" ? window.innerWidth >= 560 : false)
+			),
 			isCached: false,
 			language: null,
 			error: null,
@@ -442,77 +475,262 @@ class LyricsContainer extends react.Component {
 		finishRequest();
 	}
 
+	_ensureKaraokeSynced(data) {
+		if (!data || !Array.isArray(data.karaoke) || data.karaoke.length === 0) return data;
+		const next = { ...data };
+		if (Array.isArray(next.synced) && next.synced.length > 0) {
+			next.synced = next.synced.map((line, idx) => {
+				if (line?.words?.length) return line;
+				const direct = next.karaoke[idx];
+				const matched =
+					direct && Math.abs((line.startTime ?? 0) - (direct.startTime ?? 0)) <= 1500
+						? direct
+						: next.karaoke.find((k) => Math.abs((line.startTime ?? 0) - (k.startTime ?? 0)) <= 800);
+				const words = matched?.words || (Array.isArray(matched?.text) ? matched.text : null);
+				return words?.length
+					? {
+							...line,
+							words,
+							...(typeof line.endTime !== "number" && typeof matched.endTime === "number"
+								? { endTime: matched.endTime }
+								: {}),
+						}
+					: line;
+			});
+		} else {
+			next.synced = next.karaoke.map((line) => {
+				const words = line.words || (Array.isArray(line.text) ? line.text : null);
+				const joined = line.originalText || (Array.isArray(words) ? words.map((w) => w.word).join("") : "♪");
+				return {
+					text: joined || "♪",
+					originalText: joined || "♪",
+					startTime: line.startTime,
+					...(typeof line.endTime === "number" ? { endTime: line.endTime } : {}),
+					...(words ? { words } : {}),
+					...(line.performer ? { performer: line.performer } : {}),
+					...(line.agent ? { agent: line.agent } : {}),
+					...(line.agentType ? { agentType: line.agentType } : {}),
+					...(line.isBackground ? { isBackground: true } : {}),
+					...(line.bgVocal ? { bgVocal: line.bgVocal } : {}),
+				};
+			});
+		}
+		return next;
+	}
+
 	async tryServices(trackInfo, mode = -1) {
 		const currentMode = CONFIG.modes[mode] || "";
-		let finalData = { ...emptyState, uri: trackInfo.uri };
-		let fallbackUnsynced = null;
+		const finalData = { ...emptyState, uri: trackInfo.uri };
+		const isValidData = (data) => Boolean(data && !data.error && (data.karaoke || data.synced || data.unsynced || data.genius));
 
-		for (const id of CONFIG.providersOrder) {
+		const eligibleIds = [];
+		for (let i = 0; i < CONFIG.providersOrder.length; i++) {
+			const id = CONFIG.providersOrder[i];
 			const service = CONFIG.providers[id];
 			if (spotifyVersion >= "1.2.31" && id === "genius") continue;
-			if (!service.on) continue;
-			if (mode !== -1 && !service.modes.includes(mode)) continue;
+			if (!service?.on) continue;
+			if (mode !== -1 && !service.modes?.includes(mode)) continue;
+			eligibleIds.push(id);
+		}
 
-			let data;
-			try {
-				data = await Providers[id](trackInfo);
-			} catch (e) {
-				console.error(e);
-				continue;
+		const runProvider = (id) => {
+			const providerFn = Providers[id];
+			if (typeof providerFn !== "function") {
+				return Promise.resolve(null);
+			}
+			const timeoutMs =
+				id === "amll"
+					? typeof ProviderAMLL !== "undefined" && ProviderAMLL?.isIndexLoaded?.()
+						? 5000
+						: 10000
+					: 4500;
+			let timer = null;
+			const invoke = Promise.resolve()
+				.then(() => providerFn(trackInfo))
+				.catch((e) => {
+					if (typeof console !== "undefined" && console.error) {
+						console.error(e);
+					}
+					return null;
+				});
+			if (typeof setTimeout !== "function") {
+				return invoke;
+			}
+			const timeoutPromise = new Promise((resolve) => {
+				timer = setTimeout(() => resolve({ error: "timeout", provider: id }), timeoutMs);
+			});
+			return Promise.race([invoke, timeoutPromise]).finally(() => {
+				if (timer !== null && typeof clearTimeout === "function") {
+					clearTimeout(timer);
+				}
+			});
+		};
+
+		// Primary wave runs non-proxy providers in parallel; proxy-heavy providers (e.g. netease)
+		// are deferred to secondary wave unless primary finds neither karaoke nor synced lyrics.
+		const primaryIds = eligibleIds.filter((id) => id !== "netease");
+		const secondaryIds = eligibleIds.filter((id) => id === "netease");
+
+		if (mode === -1) {
+			const resolvePrimaryAuto = () => {
+				if (primaryIds.length === 0) return Promise.resolve({ winner: null, results: [] });
+				const results = new Array(primaryIds.length);
+				const settled = new Array(primaryIds.length).fill(false);
+				const canKaraoke = primaryIds.map((id) => Boolean(CONFIG.providers[id]?.modes?.includes(KARAOKE)));
+
+				return new Promise((resolve) => {
+					let done = false;
+					let remaining = primaryIds.length;
+
+					const tryFinish = () => {
+						if (done) return;
+						let karaokeBlocked = false;
+						for (let i = 0; i < primaryIds.length; i++) {
+							if (settled[i]) {
+								if (isValidData(results[i]) && results[i].karaoke?.length) {
+									done = true;
+									resolve({ winner: this._ensureKaraokeSynced({ ...results[i], _allProvidersChecked: true }), results });
+									return;
+								}
+							} else if (canKaraoke[i]) {
+								karaokeBlocked = true;
+								break;
+							}
+						}
+
+						if (!karaokeBlocked) {
+							for (let i = 0; i < primaryIds.length; i++) {
+								if (!settled[i]) break;
+								if (isValidData(results[i]) && results[i].synced?.length) {
+									done = true;
+									resolve({ winner: { ...results[i], _allProvidersChecked: true }, results });
+									return;
+								}
+							}
+						}
+
+						if (remaining === 0) {
+							done = true;
+							resolve({ winner: null, results });
+						}
+					};
+
+					for (let i = 0; i < primaryIds.length; i++) {
+						runProvider(primaryIds[i]).then((res) => {
+							results[i] = res;
+							settled[i] = true;
+							remaining--;
+							tryFinish();
+						});
+					}
+				});
+			};
+
+			const { winner, results: primaryResults } = await resolvePrimaryAuto();
+			if (winner) return winner;
+
+			const primarySynced = primaryResults.find((d) => isValidData(d) && d.synced?.length);
+			if (primarySynced) {
+				return { ...primarySynced, _allProvidersChecked: true };
 			}
 
-			if (data.error || (!data.karaoke && !data.synced && !data.unsynced && !data.genius)) continue;
-
-			// Mode === -1 (Auto Mode): Priority Level Hierarchy
-			// Priority 1: Synced or Karaoke -> Winner, return immediately
-			// Priority 2: Unsynced or Genius -> Keep as fallback, continue checking next providers for Synced
-			if (mode === -1) {
-				if (data.synced || data.karaoke) {
-					return data;
-				}
-				if (!fallbackUnsynced && (data.unsynced || data.genius)) {
-					fallbackUnsynced = data;
-				}
-				continue;
+			const secondaryResults = secondaryIds.length ? await Promise.all(secondaryIds.map(runProvider)) : [];
+			const secKaraoke = secondaryResults.find((d) => isValidData(d) && d.karaoke?.length);
+			if (secKaraoke) {
+				return this._ensureKaraokeSynced({ ...secKaraoke, _allProvidersChecked: true });
+			}
+			const secSynced = secondaryResults.find((d) => isValidData(d) && d.synced?.length);
+			if (secSynced) {
+				return { ...secSynced, _allProvidersChecked: true };
 			}
 
-			if (!data[currentMode]) {
+			const byId = new Map();
+			primaryIds.forEach((id, i) => byId.set(id, primaryResults[i]));
+			secondaryIds.forEach((id, i) => byId.set(id, secondaryResults[i]));
+			for (const id of eligibleIds) {
+				const d = byId.get(id);
+				if (isValidData(d) && (d.unsynced || d.genius)) {
+					return { ...d, _allProvidersChecked: true };
+				}
+			}
+
+			return this._ensureKaraokeSynced(finalData);
+		}
+
+		const resolveExplicitWave = (ids) => {
+			if (ids.length === 0) return Promise.resolve([]);
+			const results = new Array(ids.length);
+			const settled = new Array(ids.length).fill(false);
+			return new Promise((resolve) => {
+				let done = false;
+				let remaining = ids.length;
+				const tryFinish = () => {
+					if (done) return;
+					for (let i = 0; i < ids.length; i++) {
+						if (!settled[i]) break;
+						if (isValidData(results[i]) && results[i][currentMode]) {
+							done = true;
+							resolve(results.slice(0, i + 1));
+							return;
+						}
+					}
+					if (remaining === 0) {
+						done = true;
+						resolve(results);
+					}
+				};
+				for (let i = 0; i < ids.length; i++) {
+					runProvider(ids[i]).then((res) => {
+						results[i] = res;
+						settled[i] = true;
+						remaining--;
+						tryFinish();
+					});
+				}
+			});
+		};
+
+		const mergeExplicitWave = (waveResults) => {
+			for (const data of waveResults) {
+				if (!isValidData(data)) continue;
+
 				for (const key in data) {
 					if (!finalData[key]) {
 						finalData[key] = data[key];
 					}
 				}
-				continue;
-			}
 
-			for (const key in data) {
-				if (!finalData[key]) {
-					finalData[key] = data[key];
+				if (!data[currentMode]) continue;
+
+				if (data.provider !== "local" && finalData.provider && finalData.provider !== data.provider) {
+					const styledMode = currentMode.charAt(0).toUpperCase() + currentMode.slice(1);
+					finalData.copyright = `${styledMode} lyrics provided by ${data.provider}\n${finalData.copyright || ""}`.trim();
 				}
-			}
 
-			if (data.provider !== "local" && finalData.provider && finalData.provider !== data.provider) {
-				const styledMode = currentMode.charAt(0).toUpperCase() + currentMode.slice(1);
-				finalData.copyright = `${styledMode} lyrics provided by ${data.provider}\n${finalData.copyright || ""}`.trim();
-			}
+				if (finalData.musixmatchTranslation && typeof finalData.musixmatchTranslation[0]?.startTime === "undefined" && finalData.synced) {
+					finalData.musixmatchTranslation = finalData.synced.map((line) => ({
+						...line,
+						text:
+							finalData.musixmatchTranslation.find((l) => Utils.processLyrics(l.originalText) === Utils.processLyrics(line.text))?.text ?? line.text,
+					}));
+				}
 
-			if (finalData.musixmatchTranslation && typeof finalData.musixmatchTranslation[0].startTime === "undefined" && finalData.synced) {
-				finalData.musixmatchTranslation = finalData.synced.map((line) => ({
-					...line,
-					text:
-						finalData.musixmatchTranslation.find((l) => Utils.processLyrics(l.originalText) === Utils.processLyrics(line.text))?.text ?? line.text,
-				}));
+				return this._ensureKaraokeSynced(finalData);
 			}
+			return null;
+		};
 
-			return finalData;
+		const primaryExplicit = await resolveExplicitWave(primaryIds);
+		const explicitWinner = mergeExplicitWave(primaryExplicit);
+		if (explicitWinner) return explicitWinner;
+
+		if (secondaryIds.length) {
+			const secondaryExplicit = await resolveExplicitWave(secondaryIds);
+			const secWinner = mergeExplicitWave(secondaryExplicit);
+			if (secWinner) return secWinner;
 		}
 
-		if (mode === -1 && fallbackUnsynced) {
-			fallbackUnsynced._allProvidersChecked = true;
-			return fallbackUnsynced;
-		}
-
-		return finalData;
+		return this._ensureKaraokeSynced(finalData);
 	}
 
 	async fetchLyrics(track, mode = -1, refresh = false) {
@@ -524,7 +742,7 @@ class LyricsContainer extends react.Component {
 		this.currentTrackInfo = info;
 
 		const unified = (typeof UnifiedDB !== "undefined" && UnifiedDB) || window.LyricsPlus?.UnifiedDB;
-		if (unified?.ready) {
+		if (unified?.ready && !unified._userTracksLoaded) {
 			await unified.ready();
 		}
 
@@ -555,26 +773,22 @@ class LyricsContainer extends react.Component {
 		}
 
 		// 1. Check RAM cache next
+		const hasAnyLyrics = (d) => Boolean(d && (d.karaoke || d.synced || d.unsynced || d.genius));
+		const matchesMode = (d) => Boolean(d?.[CONFIG.modes?.[mode]] || (mode === SYNCED && d?.karaoke));
 		if (!cachedLyrics && !refresh) {
-			cachedLyrics = (mode === -1 ? CACHE[info.uri] : CACHE[info.uri]?.[CONFIG.modes?.[mode]]) ? CACHE[info.uri] : null;
-
-			// In Auto Mode (mode === -1): if cached RAM lyrics are unsynced-only and never verified across all providers,
-			// treat as cache miss so tryServices can search for higher-quality Synced lyrics.
-			if (mode === -1 && cachedLyrics && !cachedLyrics.synced && !cachedLyrics.karaoke && !cachedLyrics._manualSelected && !cachedLyrics._allProvidersChecked) {
-				cachedLyrics = null;
+			const ramEntry = CACHE[info.uri];
+			if (ramEntry && (mode === -1 ? hasAnyLyrics(ramEntry) : matchesMode(ramEntry))) {
+				cachedLyrics = ramEntry;
 			}
 
 			// 2. If RAM cache missed, check IndexedDB (DBManager -> lyrics-cache) before showing loader or fetching from network
 			if (!cachedLyrics && typeof DBManager !== "undefined" && info.uri) {
 				try {
 					const dbData = await DBManager.get(info.uri);
-					if (dbData && (dbData.synced || dbData.unsynced || dbData.karaoke || dbData.genius)) {
-						const isFullMatch = dbData.synced || dbData.karaoke || dbData._manualSelected || dbData._allProvidersChecked;
-						if ((mode === -1 && isFullMatch) || (mode !== -1 && dbData[CONFIG.modes?.[mode]])) {
-							cachedLyrics = dbData;
-							CACHE[info.uri] = dbData;
-							isCached = true;
-						}
+					if (hasAnyLyrics(dbData) && (mode === -1 || matchesMode(dbData))) {
+						cachedLyrics = dbData;
+						CACHE[info.uri] = dbData;
+						isCached = true;
 					}
 				} catch (e) {
 					console.warn("[Lyrics+] DBManager lookup error:", e);
@@ -584,7 +798,8 @@ class LyricsContainer extends react.Component {
 
 		// if lyrics are cached
 		if (cachedLyrics) {
-			const baseLyrics = cachedLyrics?.synced || cachedLyrics?.unsynced || cachedLyrics?.genius || null;
+			cachedLyrics = this._ensureKaraokeSynced(cachedLyrics);
+			const baseLyrics = cachedLyrics?.synced || cachedLyrics?.karaoke || cachedLyrics?.unsynced || cachedLyrics?.genius || null;
 			tempState = { ...emptyState, ...cachedLyrics, currentLyrics: baseLyrics, isCached, album: info.album, year: info.year, isExplicit: info.isExplicit };
 			if (cachedLyrics?.mode) {
 				this.state.explicitMode = cachedLyrics?.mode;
@@ -596,6 +811,7 @@ class LyricsContainer extends react.Component {
 			let resp;
 			try {
 				resp = await this.tryServices(info, mode);
+				if (resp) resp = this._ensureKaraokeSynced(resp);
 			} catch (err) {
 				console.error("[Lyrics+] tryServices error:", err);
 				this.setState({ isLoading: false });
@@ -619,7 +835,7 @@ class LyricsContainer extends react.Component {
 			// set wrong lyrics to current track.
 			const isMatch = !resp?.uri || resp.uri === this.currentTrackUri || info.uri === this.currentTrackUri;
 			if (isMatch) {
-				const baseLyrics = resp?.synced || resp?.unsynced || resp?.genius || null;
+				const baseLyrics = resp?.synced || resp?.karaoke || resp?.unsynced || resp?.genius || null;
 				tempState = { ...emptyState, ...resp, currentLyrics: baseLyrics, isLoading: false, isCached, album: info.album, year: info.year, isExplicit: info.isExplicit };
 			} else {
 				this.setState({ isLoading: false });
@@ -670,7 +886,7 @@ class LyricsContainer extends react.Component {
 			}
 		}
 
-		const newLyrics = tempState.synced || tempState.unsynced || tempState.genius || [];
+		const newLyrics = tempState.synced || tempState.karaoke || tempState.unsynced || tempState.genius || [];
 		const defaultLanguage = Utils.detectLanguage(newLyrics);
 		tempState.language = defaultLanguage;
 
@@ -776,7 +992,8 @@ class LyricsContainer extends react.Component {
 					this.state.currentLyrics[i].text2 !== newLyrics[i].text2 ||
 					this.state.currentLyrics[i].originalText !== newLyrics[i].originalText ||
 					this.state.currentLyrics[i].startTime !== newLyrics[i].startTime ||
-					this.state.currentLyrics[i].endTime !== newLyrics[i].endTime
+					this.state.currentLyrics[i].endTime !== newLyrics[i].endTime ||
+					this.state.currentLyrics[i].words !== newLyrics[i].words
 				) {
 					isSame = false;
 					break;
@@ -792,7 +1009,21 @@ class LyricsContainer extends react.Component {
 	_reattachTiming(target, source) {
 		if (!Array.isArray(target)) return target;
 		if (!Array.isArray(source) || source.length !== target.length) return target;
-		const needsRepair = target.some(l => l && (typeof l.startTime !== "number" || !isFinite(l.startTime)));
+		const needsRepair = target.some((l, i) => {
+			if (!l) return false;
+			if (typeof l.startTime !== "number" || !isFinite(l.startTime)) return true;
+			const src = source[i];
+			return Boolean(
+				src && (
+					(!l.words && src.words) ||
+					(!l.performer && src.performer) ||
+					(!l.agent && src.agent) ||
+					(!l.agentType && src.agentType) ||
+					(!l.isBackground && src.isBackground) ||
+					(!l.bgVocal && src.bgVocal)
+				)
+			);
+		});
 		if (!needsRepair) return target;
 		return target.map((line, i) => {
 			const src = source[i];
@@ -807,6 +1038,12 @@ class LyricsContainer extends react.Component {
 				endTime: (typeof line?.endTime === "number" && isFinite(line.endTime))
 					? line.endTime
 					: (isFinite(srcEnd) ? srcEnd : src.endTime),
+				...(!line?.words && src.words ? { words: src.words } : {}),
+				...(!line?.performer && src.performer ? { performer: src.performer } : {}),
+				...(!line?.agent && src.agent ? { agent: src.agent } : {}),
+				...(!line?.agentType && src.agentType ? { agentType: src.agentType } : {}),
+				...(!line?.isBackground && src.isBackground ? { isBackground: true } : {}),
+				...(!line?.bgVocal && src.bgVocal ? { bgVocal: src.bgVocal } : {}),
 			};
 		});
 	}
@@ -1057,19 +1294,31 @@ class LyricsContainer extends react.Component {
 
 		let updatedSynced = this.state.synced ? [...this.state.synced] : null;
 		let updatedUnsynced = this.state.unsynced ? [...this.state.unsynced] : null;
+		let updatedKaraoke = this.state.karaoke ? [...this.state.karaoke] : null;
 		let lyricsChanged = origText !== prevOrigText;
 
 		if (lyricsChanged) {
+			const prevSyncLine = updatedSynced?.[rawIndex] || updatedKaraoke?.[rawIndex] || baseList[rawIndex] || null;
+			const nextStartTime = updatedSynced?.[rawIndex + 1]?.startTime ?? updatedKaraoke?.[rawIndex + 1]?.startTime;
+			const realigned = Utils.realignEditedLine(prevSyncLine, origText, prevSyncLine?.startTime, nextStartTime);
 			if (updatedSynced?.[rawIndex]) {
-				updatedSynced[rawIndex] = { ...updatedSynced[rawIndex], text: origText || "♪", originalText: origText || "♪" };
+				updatedSynced[rawIndex] = realigned;
+			}
+			if (updatedKaraoke?.[rawIndex]) {
+				updatedKaraoke[rawIndex] = {
+					...updatedKaraoke[rawIndex],
+					...realigned,
+					text: realigned.words || updatedKaraoke[rawIndex].text,
+					originalText: realigned.originalText,
+				};
 			}
 			if (updatedUnsynced?.[rawIndex]) {
-				updatedUnsynced[rawIndex] = { ...updatedUnsynced[rawIndex], text: origText || "♪", originalText: origText || "♪" };
+				updatedUnsynced[rawIndex] = { ...updatedUnsynced[rawIndex], text: realigned.text, originalText: realigned.originalText };
 			}
 			const nextLyricsData = {
 				synced: updatedSynced,
 				unsynced: updatedUnsynced,
-				karaoke: this.state.karaoke,
+				karaoke: updatedKaraoke,
 				genius: this.state.genius,
 				provider: this.state.provider || "Custom",
 				copyright: this.state.copyright || "",
@@ -1118,7 +1367,7 @@ class LyricsContainer extends react.Component {
 		const nextCurrentLyrics = TranslationUtils.optimizeTranslations(nextBase, activeMode1, activeMode2, false);
 
 		this.setState({
-			...(lyricsChanged ? { synced: updatedSynced, unsynced: updatedUnsynced, isCached: true } : {}),
+			...(lyricsChanged ? { synced: updatedSynced, unsynced: updatedUnsynced, karaoke: updatedKaraoke, isCached: true } : {}),
 			currentLyrics: Array.isArray(nextCurrentLyrics) ? nextCurrentLyrics : nextBase,
 		});
 		Spicetify.showNotification(`✓ ${getText("notifications.editSaved", {}, "Đã lưu chỉnh sửa vĩnh viễn")}`, false, 2000);
@@ -1145,7 +1394,7 @@ class LyricsContainer extends react.Component {
 		if (!EditorModal?.open || !this.currentTrackUri) return;
 
 		const trackUri = this.currentTrackUri;
-		const baseLyrics = this.state.synced || this.state.unsynced || this.state.currentLyrics || [];
+		const baseLyrics = this.state.synced || this.state.karaoke || this.state.unsynced || this.state.currentLyrics || [];
 		const { mode1, mode2, mode1Label, mode2Label, targetLang } = this._getActiveEditorModes(baseLyrics);
 		const dm = this._dmResults?.[trackUri] || {};
 		const unified = (typeof UnifiedDB !== "undefined" && UnifiedDB) || window.LyricsPlus?.UnifiedDB;
@@ -1189,19 +1438,22 @@ class LyricsContainer extends react.Component {
 					payload.mode2Lines.some((s) => s.trim() !== "")
 				);
 
+				const prevExplicitMode = this.state.explicitMode;
 				let nextSynced = this.state.synced;
 				let nextUnsynced = this.state.unsynced;
+				let nextKaraoke = this.state.karaoke || null;
 				let nextProvider = this.state.provider;
 
 				if (origChanged) {
 					nextSynced = payload.synced;
 					nextUnsynced = payload.unsynced;
+					nextKaraoke = payload.karaoke ?? null;
 					nextProvider = this.state.provider && this.state.provider !== "Custom" ? this.state.provider : "Custom";
 					const detectedLang = Utils.detectLanguage(nextSynced || nextUnsynced);
 					const nextLyricsData = {
 						synced: nextSynced,
 						unsynced: nextUnsynced,
-						karaoke: null,
+						karaoke: nextKaraoke,
 						genius: null,
 						provider: nextProvider,
 						copyright: this.state.copyright || "",
@@ -1228,7 +1480,7 @@ class LyricsContainer extends react.Component {
 					}
 					this._dmResults[trackUri][m] = nextBase.map((line, i) => ({
 						...line,
-						originalText: line?.text || "",
+						originalText: line?.originalText || line?.text || "",
 						text: linesArr[i] || line?.text || "",
 						_userEdited: true,
 					}));
@@ -1257,12 +1509,28 @@ class LyricsContainer extends react.Component {
 				const finalM1 = mode1 && mode1 !== "none" ? this._dmResults[trackUri][mode1] : null;
 				const finalM2 = mode2 && mode2 !== "none" && mode2 !== mode1 ? this._dmResults[trackUri][mode2] : null;
 				const combined = TranslationUtils.optimizeTranslations(nextBase, finalM1, finalM2, false);
-				const nextMode = nextSynced ? SYNCED : UNSYNCED;
-				this.state.explicitMode = nextMode;
+				const hasKaraoke = Boolean(nextKaraoke?.length || nextSynced?.some((l) => l?.words?.length));
+				const nextExplicitMode = (!nextSynced && !hasKaraoke)
+					? UNSYNCED
+					: prevExplicitMode === SYNCED
+						? SYNCED
+						: prevExplicitMode === -1
+							? -1
+							: hasKaraoke
+								? KARAOKE
+								: SYNCED;
+				const nextMode = (!nextSynced && !hasKaraoke)
+					? UNSYNCED
+					: nextExplicitMode === SYNCED
+						? SYNCED
+						: hasKaraoke
+							? KARAOKE
+							: SYNCED;
+				this.state.explicitMode = nextExplicitMode;
 				this.lastProcessedUri = null;
 
 				this.setState({
-					...(origChanged ? { synced: nextSynced, unsynced: nextUnsynced, karaoke: null, provider: nextProvider, isCached: true, mode: nextMode } : {}),
+					...(origChanged ? { synced: nextSynced, unsynced: nextUnsynced, karaoke: nextKaraoke, provider: nextProvider, isCached: true, mode: nextMode } : { mode: nextMode }),
 					currentLyrics: Array.isArray(combined) ? combined : nextBase,
 				});
 				Spicetify.showNotification(`✓ ${getText("notifications.editSaved", {}, "Đã lưu chỉnh sửa vĩnh viễn")}`, false, 2000);
@@ -1327,6 +1595,13 @@ class LyricsContainer extends react.Component {
 			}
 		}, 4000);
 
+		// Silently warm AMLL index into memory / IndexedDB after startup
+		setTimeout(() => {
+			if (CONFIG.providers?.amll?.on && typeof ProviderAMLL !== "undefined") {
+				ProviderAMLL.preloadIndex?.();
+			}
+		}, 1500);
+
 		lyricContainerUpdate = () => {
 			this.reRenderLyricsPage = !this.reRenderLyricsPage;
 			this.updateVisualOnConfigChange();
@@ -1387,8 +1662,49 @@ class LyricsContainer extends react.Component {
 
 			this.setState({
 				isFullscreen: isEnabled,
+			}, () => {
+				requestAnimationFrame(() => this._updateSplitLayoutState());
 			});
 		};
+		this._onLayoutResize = () => {
+			this._updateSplitLayoutState();
+			clearTimeout(this._layoutTimer1);
+			clearTimeout(this._layoutTimer2);
+			this._layoutTimer1 = setTimeout(() => this._updateSplitLayoutState(), 100);
+			this._layoutTimer2 = setTimeout(() => this._updateSplitLayoutState(), 320);
+		};
+		if (typeof ResizeObserver === "function") {
+			this._layoutResizeObserver = new ResizeObserver(this._onLayoutResize);
+			if (this.containerRef?.current) this._layoutResizeObserver.observe(this.containerRef.current);
+			const mainView = document.querySelector(".Root__main-view");
+			if (mainView) this._layoutResizeObserver.observe(mainView);
+			const topContainer = document.querySelector(".Root__top-container");
+			if (topContainer) this._layoutResizeObserver.observe(topContainer);
+			const rightSidebar = document.querySelector(".Root__right-sidebar");
+			if (rightSidebar) this._layoutResizeObserver.observe(rightSidebar);
+		}
+		if (typeof MutationObserver === "function") {
+			this._layoutMutationObserver = new MutationObserver(this._onLayoutResize);
+			const topContainer = document.querySelector(".Root__top-container");
+			if (topContainer) {
+				this._layoutMutationObserver.observe(topContainer, {
+					attributes: true,
+					attributeFilter: ["style", "class", "data-right-sidebar-hidden"],
+				});
+			}
+			const rightSidebar = document.querySelector(".Root__right-sidebar");
+			if (rightSidebar) {
+				this._layoutMutationObserver.observe(rightSidebar, {
+					attributes: true,
+					childList: true,
+					subtree: true,
+					attributeFilter: ["style", "class", "aria-hidden", "inert"],
+				});
+			}
+		}
+		window.addEventListener("resize", this._onLayoutResize);
+		requestAnimationFrame(() => this._updateSplitLayoutState());
+
 		this.mousetrap.reset();
 		this.mousetrap.bind(CONFIG.visual["fullscreen-key"], this.toggleFullscreen);
 		window.addEventListener("fad-request", lyricContainerUpdate);
@@ -1409,12 +1725,104 @@ class LyricsContainer extends react.Component {
 		}, 3000);
 	}
 
+	_isRightSidebarExpanded() {
+		if (this.state?.isFullscreen || this.state?.isFADMode) return false;
+		const topEl = document.querySelector(".Root__top-container");
+		if (topEl?.getAttribute("data-right-sidebar-hidden") === "true") {
+			return false;
+		}
+		const rightEl = document.querySelector(".Root__right-sidebar");
+		if (!rightEl || rightEl.children.length === 0) return false;
+		if (
+			rightEl.querySelector(
+				'[inert], .OwsIyGIUSADBO6hvtdEE, .pP41asBpzic1bRlrsDcs[aria-hidden="true"]'
+			)
+		) {
+			return false;
+		}
+		const widthHolder = rightEl.querySelector('.oXO9_yYs6JyOwkBn8E4a, [style*="width"]');
+		if (widthHolder?.style?.width && parseFloat(widthHolder.style.width) <= 80) {
+			return false;
+		}
+		const cs = getComputedStyle(rightEl);
+		if (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity || "1") < 0.05) {
+			return false;
+		}
+		const rect = rightEl.getBoundingClientRect();
+		const vw = window.innerWidth || document.documentElement.clientWidth || 1920;
+		const visibleWidth = Math.min(rect.width, Math.max(0, vw - rect.left));
+		if (visibleWidth < 160 || rect.height < 160) {
+			return false;
+		}
+		const mainView = document.querySelector(".Root__main-view");
+		if (mainView) {
+			const mainRect = mainView.getBoundingClientRect();
+			if (mainRect.width > 0 && vw - mainRect.right < 160) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	_syncFadTransformOrigin() {
+		const container = this.containerRef?.current;
+		if (!container || !this.state?.isFADMode || typeof getComputedStyle !== "function") return;
+		const sampleLine =
+			container.querySelector(
+				".lyrics-lyricsContainer-SyncedContent > .lyrics-lyricsContainer-LyricsLine:not(.lyrics-line-duet-primary):not(.lyrics-line-duet-opposite):not(.lyrics-line-duet-group):not(.lyrics-lyricsContainer-LyricsLine-paddingLine)"
+			) || container.querySelector(".lyrics-lyricsContainer-LyricsLine");
+		if (!sampleLine) return;
+		const cs = getComputedStyle(sampleLine);
+		const rawAlign = String(cs.textAlign || "").toLowerCase();
+		let origin = "center center";
+		if (rawAlign === "left" || rawAlign === "start" || rawAlign === "-webkit-left") {
+			origin = `${cs.paddingLeft || "0px"} center`;
+		} else if (rawAlign === "right" || rawAlign === "end" || rawAlign === "-webkit-right") {
+			origin = `calc(100% - ${cs.paddingRight || "0px"}) center`;
+		}
+		if (container.style.getPropertyValue("--lyrics-transform-origin") !== origin) {
+			container.style.setProperty("--lyrics-transform-origin", origin);
+		}
+	}
+
+	_updateSplitLayoutState() {
+		const container = this.containerRef?.current;
+		const mainView = document.querySelector(".Root__main-view");
+		const width = container?.clientWidth || mainView?.clientWidth || window.innerWidth || 0;
+		const splitSetting = CONFIG.visual["split-artwork-layout"];
+		const eligible = Boolean(
+			!this.state.isFADMode &&
+				(splitSetting === "always" ||
+					(splitSetting !== "off" &&
+						splitSetting !== false &&
+						!this._isRightSidebarExpanded() &&
+						width >= 560))
+		);
+		if (eligible !== this.state.splitEligible) {
+			this.setState({ splitEligible: eligible });
+		}
+		this._syncFadTransformOrigin();
+	}
+
+	componentDidUpdate() {
+		if (this.state?.isFADMode) {
+			this._syncFadTransformOrigin();
+		}
+	}
+
 	componentWillUnmount() {
 		if (this.pretranslateInterval) {
 			clearInterval(this.pretranslateInterval);
 		}
 		if (this._pretranslateChipTimeout) {
 			clearTimeout(this._pretranslateChipTimeout);
+		}
+		clearTimeout(this._layoutTimer1);
+		clearTimeout(this._layoutTimer2);
+		this._layoutResizeObserver?.disconnect();
+		this._layoutMutationObserver?.disconnect();
+		if (this._onLayoutResize) {
+			window.removeEventListener("resize", this._onLayoutResize);
 		}
 		window.lyricContainer = null;
 		Utils.removeQueueListener(this.onQueueChange);
@@ -1446,16 +1854,22 @@ class LyricsContainer extends react.Component {
 		Utils.loadGoogleFont?.(CONFIG.visual["font-family"]);
 		Utils.syncUiThemeVariables?.(CONFIG.visual);
 
+		const fadLyricsContainer = this.state.isFADMode ? document.getElementById("fad-lyrics-plus-container") : null;
+		const fadInlineAlign = this.state.isFADMode ? String(fadLyricsContainer?.style?.textAlign || "").trim().toLowerCase() : "";
+		const effectiveAlignment = ["left", "center", "right"].includes(fadInlineAlign) ? fadInlineAlign : CONFIG.visual.alignment;
+
 		this.styleVariables = {
 			...this.styleVariables,
-			"--lyrics-align-text": CONFIG.visual.alignment,
+			"--lyrics-align-text": effectiveAlignment,
 			"--lyrics-font-size": `${CONFIG.visual["font-size"]}px`,
 			"--lyrics-font-family": Utils.computeLyricsFontFamily(CONFIG.visual["font-family"]),
 			"--animation-tempo": this.state.tempo,
+			...computeLineScaleVars(CONFIG.visual["active-line-scale"], effectiveAlignment),
 		};
 
 		this.mousetrap.reset();
 		this.mousetrap.bind(CONFIG.visual["fullscreen-key"], this.toggleFullscreen);
+		this._updateSplitLayoutState();
 	}
 
 	render() {
@@ -1506,17 +1920,32 @@ class LyricsContainer extends react.Component {
 		const fadLyricsContainer = document.getElementById("fad-lyrics-plus-container");
 		this.state.isFADMode = !!fadLyricsContainer;
 
-		const isTransparentBg = CONFIG.visual["transparent-background"] || (CONFIG.visual["video-background"] && !!this.state.videoBackground?.video_id);
+		const isVideoBgActive = Boolean(CONFIG.visual["video-background"] && window.VideoBackground && this.state.videoBackground?.video_id);
+		const coverImageUrl =
+			Spicetify.Player?.data?.item?.metadata?.image_xlarge_url ||
+			Spicetify.Player?.data?.item?.metadata?.image_large_url ||
+			this.currentTrackInfo?.image ||
+			Spicetify.Player?.data?.item?.metadata?.image_url ||
+			"";
+		const isKawarpActive = Boolean(
+			CONFIG.visual["kawarp-background"] &&
+			!fadLyricsContainer &&
+			!isVideoBgActive &&
+			coverImageUrl &&
+			window.KawarpBackground
+		);
+
+		const isTransparentBg = CONFIG.visual["transparent-background"] || isVideoBgActive || isKawarpActive;
 		if (this.state.isFADMode) {
 			// Text colors will be set by FAD extension
 			this.styleVariables = {};
 		} else if (isTransparentBg) {
 			this.styleVariables = {
 				"--lyrics-color-active": "white",
-				"--lyrics-color-inactive": "rgba(255, 255, 255, 0.45)",
+				"--lyrics-color-inactive": isKawarpActive ? "rgba(255, 255, 255, 0.44)" : "rgba(255, 255, 255, 0.4)",
 				"--lyrics-color-background": "transparent",
-				"--lyrics-highlight-background": "rgba(255, 255, 255, 0.1)",
-				"--lyrics-background-noise": "none",
+				"--lyrics-highlight-background": "rgba(255, 255, 255, 0.12)",
+				"--lyrics-background-noise": CONFIG.visual.noise && isKawarpActive ? "var(--background-noise)" : "none",
 			};
 		} else if (CONFIG.visual.colorful) {
 			this.styleVariables = {
@@ -1536,12 +1965,16 @@ class LyricsContainer extends react.Component {
 			};
 		}
 
+		const fadInlineAlign = this.state.isFADMode ? String(fadLyricsContainer?.style?.textAlign || "").trim().toLowerCase() : "";
+		const effectiveAlignment = ["left", "center", "right"].includes(fadInlineAlign) ? fadInlineAlign : CONFIG.visual.alignment;
+
 		this.styleVariables = {
 			...this.styleVariables,
-			"--lyrics-align-text": CONFIG.visual.alignment,
+			"--lyrics-align-text": effectiveAlignment,
 			"--lyrics-font-size": `${CONFIG.visual["font-size"]}px`,
 			"--lyrics-font-family": Utils.computeLyricsFontFamily(CONFIG.visual["font-family"]),
 			"--animation-tempo": this.state.tempo,
+			...computeLineScaleVars(CONFIG.visual["active-line-scale"], effectiveAlignment),
 		};
 
 		let mode = -1;
@@ -1571,26 +2004,32 @@ class LyricsContainer extends react.Component {
 		const hasMusixmatchLanguages = Array.isArray(this.state.musixmatchAvailableTranslations) && this.state.musixmatchAvailableTranslations.length > 0;
 		const hasTranslation = this.state.neteaseTranslation !== null || this.state.musixmatchTranslation !== null || hasMusixmatchLanguages;
 		const hasPerformer = !!this.state.currentLyrics?.some((line) => line.performer);
+		const showProviderCredit = CONFIG.visual["show-provider-credit"] !== false;
 
 		if (mode !== -1) {
-			showTranslationButton = mode === SYNCED || mode === UNSYNCED;
+			showTranslationButton = mode === KARAOKE || mode === SYNCED || mode === UNSYNCED;
 
 			if (mode === KARAOKE && this.state.karaoke) {
 				activeItem = react.createElement(CONFIG.visual["synced-compact"] ? SyncedLyricsPage : SyncedExpandedLyricsPage, {
 					isKara: true,
 					trackUri: this.state.uri,
-					lyrics: this.state.karaoke,
+					lyrics: this.state.currentLyrics || this.state.karaoke,
 					provider: this.state.provider,
 					copyright: this.state.copyright,
+					showProviderCredit,
+					tempoBpm: this.state.tempoBpm,
 					reRenderLyricsPage: this.reRenderLyricsPage,
 					onOpenEditor: (idx) => this.openLyricsEditor(idx),
 				});
 			} else if (mode === SYNCED && this.state.synced) {
 				activeItem = react.createElement(CONFIG.visual["synced-compact"] ? SyncedLyricsPage : SyncedExpandedLyricsPage, {
+					isKara: Boolean(this.state.karaoke && this.state.explicitMode !== SYNCED),
 					trackUri: this.state.uri,
 					lyrics: this.state.currentLyrics,
 					provider: this.state.provider,
 					copyright: this.state.copyright,
+					showProviderCredit,
+					tempoBpm: this.state.tempoBpm,
 					reRenderLyricsPage: this.reRenderLyricsPage,
 					onOpenEditor: (idx) => this.openLyricsEditor(idx),
 				});
@@ -1600,6 +2039,7 @@ class LyricsContainer extends react.Component {
 					lyrics: this.state.currentLyrics,
 					provider: this.state.provider,
 					copyright: this.state.copyright,
+					showProviderCredit,
 					reRenderLyricsPage: this.reRenderLyricsPage,
 					onOpenEditor: (idx) => this.openLyricsEditor(idx),
 				});
@@ -1620,6 +2060,8 @@ class LyricsContainer extends react.Component {
 				});
 			}
 		}
+
+		const hasLyricsContent = Boolean(activeItem);
 
 		if (!activeItem) {
 			activeItem = react.createElement(
@@ -1652,21 +2094,50 @@ class LyricsContainer extends react.Component {
 			(this.state.reasoningStreams?.phonetic && this.state.reasoningStreams.phonetic.length > 0)
 		);
 
+		const splitSetting = CONFIG.visual["split-artwork-layout"];
+		const isSplitLayout = Boolean(
+			(splitSetting === "always" || (splitSetting !== "off" && splitSetting !== false && this.state.splitEligible)) &&
+			!this.state.isFADMode &&
+			!(mode === GENIUS && CONFIG.visual["dual-genius"]) &&
+			window.ArtworkPanel
+		);
+		const isSplitArtworkCentered = Boolean(isSplitLayout && !this.state.isLoading && !hasLyricsContent);
+
 		const out = react.createElement(
 			"div",
 			{
 				className: `lyrics-lyricsContainer-LyricsContainer${CONFIG.visual["fade-blur"] ? " blur-enabled" : ""}${
 					fadLyricsContainer ? " fad-enabled" : ""
-				}${this.state.videoBackground?.video_id ? " video-bg-active" : ""}`,
+				}${isVideoBgActive ? " video-bg-active" : ""}${isKawarpActive ? " kawarp-bg-active" : ""}${
+					isSplitLayout ? " is-split-layout" : ""
+				}${isSplitArtworkCentered ? " is-split-artwork-centered" : ""}`,
 				style: this.styleVariables,
 				ref: (el) => {
 					if (!el) return;
+					if (this.containerRef.current !== el) {
+						this.containerRef.current = el;
+						this._layoutResizeObserver?.observe?.(el);
+						requestAnimationFrame(() => this._updateSplitLayoutState());
+					}
 					el.onmousewheel = this.onFontSizeChange;
 				},
 			},
 			react.createElement("div", {
 				className: "lyrics-lyricsContainer-LyricsBackground",
 			}),
+			window.KawarpBackground &&
+				react.createElement(window.KawarpBackground, {
+					imageUrl: coverImageUrl,
+					active: isKawarpActive,
+					blurPasses: Number(CONFIG.visual["kawarp-blur"] ?? 27),
+					brightness: Number(CONFIG.visual["kawarp-brightness"] ?? 50) / 100,
+					warpIntensity: Number(CONFIG.visual["kawarp-warp-intensity"] ?? 80) / 100,
+					animationSpeed: Number(CONFIG.visual["kawarp-animation-speed"] ?? 50) / 100,
+					saturation: Number(CONFIG.visual["kawarp-saturation"] ?? 200) / 100,
+					scale: Number(CONFIG.visual["kawarp-scale"] ?? 100) / 100,
+					contrast: Number(CONFIG.visual["kawarp-contrast"] ?? 200) / 100,
+					dithering: CONFIG.visual["kawarp-dithering"] !== false ? 0.0045 : 0,
+				}),
 			CONFIG.visual["video-background"] &&
 				window.VideoBackground &&
 				react.createElement(window.VideoBackground, {
@@ -1682,6 +2153,12 @@ class LyricsContainer extends react.Component {
 						!!document.fullscreenElement
 					),
 					videoInfo: this.state.videoBackground,
+				}),
+			isSplitLayout &&
+				react.createElement(window.ArtworkPanel, {
+					trackInfo: this.currentTrackInfo,
+					isFullscreen: this.state.isFullscreen,
+					controlsMode: CONFIG.visual["artwork-controls-mode"] || "auto",
 				}),
 			react.createElement(window.TranslationStatusOverlay, {
 				isVisible: translationIndicatorVisible,
@@ -1709,6 +2186,55 @@ class LyricsContainer extends react.Component {
 						musixmatchSelectedLanguage: this.state.musixmatchTranslationLanguage || CONFIG.visual["musixmatch-translation-language"],
 					}),
 				react.createElement(AdjustmentsMenu, { mode, hasPerformer }),
+				// 2b. Split Artwork toggle button
+				!this.state.isFADMode &&
+					!(mode === GENIUS && CONFIG.visual["dual-genius"]) &&
+					react.createElement(
+						Spicetify.ReactComponent.TooltipWrapper,
+						{
+							label: isSplitLayout
+								? getText("tooltips.hideArtwork", {}, "Hide Artwork")
+								: getText("tooltips.showArtwork", {}, "Show Artwork"),
+						},
+						react.createElement(
+							"button",
+							{
+								className: `lyrics-config-button${isSplitLayout ? " is-active" : ""}`,
+								"aria-pressed": isSplitLayout,
+								"aria-label": isSplitLayout
+									? getText("tooltips.hideArtwork", {}, "Hide Artwork")
+									: getText("tooltips.showArtwork", {}, "Show Artwork"),
+								onClick: () => {
+									const container = this.containerRef?.current;
+									const mainView = document.querySelector(".Root__main-view");
+									const width = container?.clientWidth || mainView?.clientWidth || window.innerWidth || 0;
+									const autoWouldShow = !this._isRightSidebarExpanded() && width >= 560;
+									const wantShow = !isSplitLayout;
+									const nextVal = wantShow === autoWouldShow ? "auto" : (wantShow ? "always" : "off");
+									CONFIG.visual["split-artwork-layout"] = nextVal;
+									if (typeof ConfigUtils !== "undefined" && ConfigUtils.setPersisted) {
+										ConfigUtils.setPersisted(`${APP_NAME}:visual:split-artwork-layout`, nextVal);
+										ConfigUtils.setPersisted(`${APP_NAME}:visual:split-layout-mode`, nextVal);
+									} else {
+										localStorage.setItem(`${APP_NAME}:visual:split-artwork-layout`, nextVal);
+										localStorage.setItem(`${APP_NAME}:visual:split-layout-mode`, nextVal);
+									}
+									lyricContainerUpdate?.();
+								},
+							},
+							react.createElement("svg", {
+								width: 16,
+								height: 16,
+								viewBox: "0 0 16 16",
+								fill: "currentColor",
+								dangerouslySetInnerHTML: {
+									__html: isSplitLayout
+										? '<rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="3" y="4" width="4.5" height="8" rx="1" fill="currentColor"/><path d="M9.5 5.5h3.2M9.5 8h3.2M9.5 10.5h2.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>'
+										: '<rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M6.2 3v10" stroke="currentColor" stroke-width="1.2"/><path d="M8.5 5.5h4M8.5 8h4M8.5 10.5h2.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>',
+								},
+							})
+						)
+					),
 				// 3. Manual Lyrics Search button (All Providers)
 				react.createElement(
 					Spicetify.ReactComponent.TooltipWrapper,
@@ -1727,6 +2253,7 @@ class LyricsContainer extends react.Component {
 								if (modalOpener) {
 									modalOpener((selectedLyrics) => {
 										if (selectedLyrics) {
+											selectedLyrics = this._ensureKaraokeSynced(selectedLyrics);
 											// 1. Reset TranslationCoordinator cache so stale translations from previous provider aren't misaligned
 											if (typeof this.resetTranslationCache === "function") {
 												this.resetTranslationCache(selectedLyrics.uri);
@@ -1765,8 +2292,8 @@ class LyricsContainer extends react.Component {
 											} else if (selectedLyrics.genius) {
 												finalMode = GENIUS;
 											}
-											this.state.explicitMode = finalMode;
-											const newCurrentLyrics = selectedLyrics.synced || selectedLyrics.unsynced || selectedLyrics.genius || null;
+											this.state.explicitMode = selectedLyrics.karaoke ? -1 : finalMode;
+											const newCurrentLyrics = selectedLyrics.synced || selectedLyrics.karaoke || selectedLyrics.unsynced || selectedLyrics.genius || null;
 											const detectedLanguage = Array.isArray(newCurrentLyrics) ? Utils.detectLanguage(newCurrentLyrics) : null;
 											this.setState({
 												...emptyState,

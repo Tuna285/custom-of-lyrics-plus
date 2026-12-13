@@ -48,7 +48,7 @@ lyrics-plus/
 ├── index.js                   ← Entry point: render(), LyricsContainer (React class)
 ├── manifest.json              ← Spicetify metadata + subfiles load order
 ├── style.css / variables.css  ← CSS styles
-├── version.json               ← { "version": "1.8.0", "releaseDate": "2026-06-05" }
+├── version.json               ← { "version": "2.0.0", "releaseDate": "2026-12-13" }
 ├── types.d.ts                 ← TypeScript type definitions (JSDoc reference only)
 │
 ├── utils/                     ← Core utilities (load đầu tiên)
@@ -65,37 +65,48 @@ lyrics-plus/
 │   ├── LangKO.js, LangJA.js   ← Tiếng Hàn, Tiếng Nhật
 │   └── LangZH.js              ← Tiếng Trung (Giản thể)
 │
-├── parsers/
-│   └── LRCParser.js           ← Parser cho file lyrics định dạng LRC
+├── parsers/                   ← Lyrics format parsers
+│   ├── LRCParser.js           ← Parser cho LRC và Enhanced LRC (word-by-word, voice tags)
+│   ├── Lyricsfile.js          ← Parser cho định dạng Lyricsfile (lrc.red)
+│   └── TTMLParser.js          ← Parser cho Apple Music / AMLL TTML (syllable sync, duet, Furigana)
 │
 ├── services/                  ← Business logic
 │   ├── LyricsFetcher.js       ← Orchestrator: fetch lyrics → tryServices()
 │   ├── GeminiClient.js        ← Request queue + dedup + rate limiting + API calls
-│   ├── Translator.js          ← Coordinator cho kuroshiro/kuromoji/openCC/pinyin-pro
+│   ├── Translator.js          ← Wrapper cho kuroshiro/kuromoji/koroman/openCC/pinyin-pro
+│   ├── TranslationCoordinator.js ← Điều phối bản dịch + L1/L2 cache hydration song song
 │   ├── IDBCache.js            ← Low-level IndexedDB wrapper
-│   ├── UpdateService.js       ← Check & download updates từ GitHub
+│   ├── UpdateService.js       ← Check version trên GitHub và hướng dẫn update
 │   └── AdBlocker.js           ← Chặn quảng cáo YouTube cho Video Background
 │
 ├── providers/                 ← Lyrics data sources
-│   ├── Providers.js           ← Facade: spotify, musixmatch, lrclib, local, netease
-│   ├── ProviderLRCLIB.js      ← lrclib.net (open-source)
-│   ├── ProviderMusixmatch.js  ← Musixmatch API (cần token)
+│   ├── Providers.js           ← Facade: amll, lrcred, lrclib, musixmatch, spotify, netease, local
+│   ├── ProviderAMLL.js        ← AMLL-TTML-DB (word-synced TTML + ISRC index cache)
+│   ├── ProviderLRCRed.js      ← lrc.red (karaoke TTML/Lyricsfile/LRC)
+│   ├── ProviderLRCLIB.js      ← lrclib.net (open-source, richsync & synced)
+│   ├── ProviderMusixmatch.js  ← Musixmatch API (cần token, hỗ trợ richsync)
 │   └── ProviderNetease.js     ← NetEase Cloud Music (cookie tùy chọn)
 │
 ├── components/                ← React components
-│   ├── Components.js          ← Shared: CreditFooter, IdlingIndicator, hooks
-│   ├── SyncedLyrics.js        ← Synced lyrics page + "♪" idling indicator
+│   ├── Components.js          ← Shared: CreditFooter, IdlingIndicator, KaraokeActiveLine, hooks
+│   ├── SyncedLyrics.js        ← Synced/Karaoke lyrics page, spring scroll, cascade wave
 │   ├── UnsyncedLyrics.js      ← Reuses SyncedExpandedLyricsPage
+│   ├── ArtworkPanel.js        ← Split artwork panel, metadata links, seek/controls
+│   ├── KawarpBackground.js    ← WebGL2 Dual Kawase + FBM warp animated background
 │   ├── TabBar.js              ← Tab bar UI
 │   ├── Settings.js            ← Settings modal
 │   ├── OptionsMenu.js         ← Phần mở rộng, tự động phát hiện ngôn ngữ
+│   ├── LyricsContextMenu.js   ← Context menu chuột phải trên từng dòng lời
+│   ├── ManualSearchModal.js   ← Tìm lời thủ công đa nguồn (kèm lọc Karaoke/Synced)
+│   ├── LyricsEditorModal.js   ← Studio Editor (chỉnh sửa timestamp, lời, bản dịch, Furigana)
+│   ├── VideoSettingsModal.js  ← Cài đặt YouTube Video Background
 │   ├── PlaybarButton.js       ← Nút lyrics trên playbar
 │   ├── MiniLyrics.js          ← PiP miniplayer overlay
 │   ├── VideoBackground.js     ← Video nền YouTube
 │   └── VideoManager.js        ← Tìm video phù hợp trên YouTube
 │
-├── assets/                    ← Hình ảnh README + language READMEs
-└── AGENTS.md                  ← Guideline cho AI agents
+└── assets/                    ← Preview GIF, hình ảnh, README đa ngôn ngữ, libs local
+    └── libs/                  ← kuroshiro, kuromoji, koroman, opencc, pinyin-pro
 ```
 
 ### Data flow (luồng xử lý chính)
@@ -106,52 +117,56 @@ Track change (Spotify event)
         ▼
 LyricsContainer.fetchLyrics()
         │
-        ├── LyricsFetcher.infoFromTrack(track) → { title, artist, uri, duration, ... }
+        ├── LyricsFetcher.infoFromTrack(track) → { title, artist, uri, duration, isrc, ... }
         │
         ├── LyricsFetcher.fetchColors(uri) → { background, inactive }
-        ├── LyricsFetcher.fetchTempo(uri) → "0.25s"
+        ├── LyricsFetcher.fetchTempo(uri) → tempoBpm / interval
         │
         └── LyricsFetcher.tryServices(trackInfo, mode)
                 │
                 ├── Duyệt providers theo CONFIG.providersOrder:
-                │   spotify → musixmatch → netease → lrclib → local
+                │   amll → lrcred → lrclib → musixmatch → spotify → netease → local
                 │
                 ├── Level Hierarchy:
-                │   - Level 3 (Synced/Karaoke): return ngay, không tìm tiếp
-                │   - Level 2 (Unsynced): lưu fallback, tiếp tục tìm Level 3
+                │   - Level 4 (Karaoke word-by-word): ưu tiên cao nhất
+                │   - Level 3 (Synced theo dòng): fallback nếu chưa có Level 4
+                │   - Level 2 (Unsynced): lưu fallback, tiếp tục tìm Level 3/4
                 │   - Level 1 (None): bỏ qua
                 │
-                └── Trả về: { synced, unsynced, provider, copyright, ... }
+                └── Trả về: { karaoke, synced, unsynced, provider, copyright, ... }
 
 Sau khi có lyrics:
         │
         ├── Utils.detectLanguage(lyrics) → "ja" | "ko" | "zh-hans" | "zh-hant"
         │
-        └── Translator (nếu enable)
+        └── TranslationCoordinator / Translator (nếu enable)
+                ├── L1 RAM (CacheManager.getSync) + L2 IndexedDB preload song song
                 ├── GeminiClient.callGemini({...}) qua request queue
                 │   └── Stream response → parse → update React state
                 ├── Romaji (kuroshiro + kuromoji) cho tiếng Nhật
-                ├── Romaja (aromanize) cho tiếng Hàn
+                ├── Romaja (koroman) cho tiếng Hàn
                 └── Pinyin (pinyin-pro) / OpenCC cho tiếng Trung
 
 Kết quả:
         │
         ▼
-SyncedLyricsPage / UnsyncedLyricsPage render
+Split ArtworkPanel + SyncedLyricsPage / UnsyncedLyricsPage render
         │
-        └── VideoBackground (nếu enable) + MiniLyrics (nếu enable PiP)
+        └── VideoBackground (ưu tiên khi bật & có video) / KawarpBackground + MiniLyrics
 ```
 
 ### Các provider lyrics hiện có
 
 
-| Provider     | Nguồn                     | Đặc điểm                       | Cần auth? |
-| ------------ | ------------------------- | ------------------------------ | --------- |
-| `spotify`    | Spotify API (CosmosAsync) | Synced lyrics chính thức       | Không     |
-| `musixmatch` | Musixmatch API            | Hỗ trợ translation sẵn         | Token     |
-| `netease`    | 网易云音乐 API                 | Phủ tốt indie JP/KR/CN         | Cookie (tùy chọn) |
-| `lrclib`     | lrclib.net                | Open-source, miễn phí          | Không     |
-| `local`      | IndexedDB (DBManager)     | Cache local từ lần fetch trước | Không     |
+| Provider     | Nguồn                     | Đặc điểm                                   | Cần auth? |
+| ------------ | ------------------------- | ------------------------------------------ | --------- |
+| `amll`       | AMLL-TTML-DB (GitHub/CDN) | Word-synced TTML, ISRC lookup, index 24h   | Không     |
+| `lrcred`     | lrc.red API               | Hỗ trợ word-synced TTML/Lyricsfile & LRC   | Không     |
+| `lrclib`     | lrclib.net                | Open-source, miễn phí, hỗ trợ richsync     | Không     |
+| `musixmatch` | Musixmatch API            | Hỗ trợ richsync & translation sẵn          | Token     |
+| `spotify`    | Spotify API (CosmosAsync) | Synced lyrics chính thức                   | Không     |
+| `netease`    | 网易云音乐 API            | Phủ tốt indie JP/KR/CN                     | Cookie (tùy chọn) |
+| `local`      | IndexedDB (UnifiedDB)     | Cache local & chỉnh sửa người dùng         | Không     |
 
 
 ---
@@ -161,23 +176,29 @@ SyncedLyricsPage / UnsyncedLyricsPage render
 Đây là những file bạn sẽ làm việc nhiều nhất khi contribute:
 
 
-| File                           | Vai trò                                                    | Dòng (xấp xỉ) |
-| ------------------------------ | ---------------------------------------------------------- | ------------- |
-| `index.js`                     | Entry point, LyricsContainer React class, toàn bộ UI logic | ~2800         |
-| `utils/Config.js`              | CONFIG global, tất cả settings                             | ~260          |
-| `utils/Utils.js`               | Language detect, ruby text, DBManager                      | ~516          |
-| `services/LyricsFetcher.js`    | Orchestrator fetch lyrics                                  | ~267          |
-| `services/GeminiClient.js`     | Request queue, API calls, streaming                        | ~1080         |
-| `services/Translator.js`       | External libs (kuroshiro, openCC, pinyin)                  | ~184+         |
-| `providers/Providers.js`       | Provider facade (router)                                   | ~162          |
-| `providers/ProviderNetease.js` | NetEase provider (manual search modal)                     | ~416          |
-| `components/SyncedLyrics.js`   | Synced lyrics page + idling indicator                      | ~670+         |
-| `components/Settings.js`       | Settings modal UI                                          | Lớn           |
-| `components/MiniLyrics.js`     | PiP miniplayer overlay                                     | ~900+         |
-| `components/Components.js`     | Shared components (CreditFooter, IdlingIndicator, hooks)   | ~928+         |
-| `i18n/I18n.js`                 | `getText()` helper                                         | ~680+         |
-| `parsers/LRCParser.js`         | LRC parser                                                 | ~118+         |
-| `AGENTS.md`                    | Guideline cho AI agents                                    | ~75           |
+| File                           | Vai trò                                                    |
+| ------------------------------ | ---------------------------------------------------------- |
+| `index.js`                     | Entry point, `LyricsContainer` React class, state & layout |
+| `utils/Config.js`              | `CONFIG` global, tất cả settings & migration               |
+| `utils/Utils.js`               | Language detect, ruby text, `realignEditedLine`, DBManager |
+| `parsers/TTMLParser.js`        | TTML parser (syllable word sync, agent/duet, Furigana)     |
+| `parsers/LRCParser.js`         | LRC & Enhanced LRC parser                                  |
+| `services/LyricsFetcher.js`    | Orchestrator fetch lyrics theo Level 4 > 3 > 2             |
+| `services/GeminiClient.js`     | Request queue, API calls, streaming, `extractGeminiJson`   |
+| `services/Translator.js`       | Wrapper libs local (`kuroshiro`, `koroman`, `opencc`, `pinyin-pro`) |
+| `services/TranslationCoordinator.js` | Quản lý pipeline dịch và đồng bộ cache L1/L2        |
+| `providers/Providers.js`       | Provider facade (router)                                   |
+| `providers/ProviderAMLL.js`    | AMLL-TTML-DB provider (index cache + normalized matching)  |
+| `providers/ProviderNetease.js` | NetEase provider                                           |
+| `components/SyncedLyrics.js`   | Synced/Karaoke page, spring scroll, Cascade Wave           |
+| `components/ArtworkPanel.js`   | Split Artwork column, metadata links, seek & controls      |
+| `components/KawarpBackground.js` | WebGL2 Kawase shader background                          |
+| `components/Components.js`     | Shared (`CreditFooter`, `IdlingIndicator`, `KaraokeActiveLine`, hooks) |
+| `components/LyricsEditorModal.js` | Studio Editor giữ word timing và Furigana               |
+| `components/ManualSearchModal.js` | Tìm kiếm thủ công đa nguồn                              |
+| `components/Settings.js`       | Settings modal UI                                          |
+| `components/MiniLyrics.js`     | PiP miniplayer overlay                                     |
+| `i18n/I18n.js`                 | `getText()` helper                                         |
 
 
 ---
@@ -201,8 +222,9 @@ SyncedLyricsPage / UnsyncedLyricsPage render
 ### Setup lần đầu
 
 ```powershell
-# 1. Clone repo vào thư mục CustomApps của Spicetify
-git clone https://github.com/Tuna285/custom-of-lyrics-plus.git "$env:LOCALAPPDATA\spicetify\CustomApps\lyrics-plus"
+# 1. Clone repo vào thư mục CustomApps trong user config của Spicetify
+#    (Dùng %APPDATA%\spicetify\CustomApps để spicetify upgrade không ghi đè)
+git clone https://github.com/Tuna285/custom-of-lyrics-plus.git "$env:APPDATA\spicetify\CustomApps\lyrics-plus"
 
 # 2. Apply và reload Spotify
 spicetify apply
@@ -214,13 +236,13 @@ spicetify apply
 
 ### Test thay đổi local
 
-Sau khi sửa code, bạn cần copy file vào thư mục CustomApps và apply:
+Nếu bạn sửa ở repo riêng bên ngoài, copy file vào `$env:APPDATA\spicetify\CustomApps\lyrics-plus` (hoặc dev trực tiếp trong thư mục đó) rồi refresh/apply:
 
 ```powershell
 # Copy toàn bộ project vào CustomApps (overwrite)
-Copy-Item -Recurse -Force "." "$env:LOCALAPPDATA\spicetify\CustomApps\lyrics-plus"
+Copy-Item -Recurse -Force "." "$env:APPDATA\spicetify\CustomApps\lyrics-plus"
 
-# Apply và reload Spotify
+# Apply và reload Spotify (hoặc spicetify -a refresh -n nếu chỉ đổi CSS/JS)
 spicetify apply
 ```
 
@@ -241,8 +263,8 @@ Mở **Spotify Developer Tools** bằng `Ctrl+Shift+I` (hoặc `Ctrl+Alt+Shift+I
 Spicetify không hỗ trợ hot reload. Mỗi lần thay đổi code, bạn phải chạy lại:
 
 ```powershell
-Copy-Item -Recurse -Force "." "$env:LOCALAPPDATA\spicetify\CustomApps\lyrics-plus"
-spicetify apply
+Copy-Item -Recurse -Force "." "$env:APPDATA\spicetify\CustomApps\lyrics-plus"
+spicetify apply # hoặc: spicetify -a refresh -n
 ```
 
 Sau khi apply, Spotify sẽ tự động reload.
@@ -450,9 +472,8 @@ x: {
 },
 ```
 
-1. **Cập nhật `manifest.json`** — thêm `"providers/ProviderX.js"` vào mảng `subfiles` (đúng vị trí trước `providers/Providers.js`)
-2. **Cập nhật `install.ps1`** — thêm `"providers/ProviderX.js"` vào mảng `$filesToDownload` (đúng vị trí)
-3. **Cập nhật `services/UpdateService.js`** — thêm vào mảng `UPDATE_FILES`
+1. **Cập nhật `manifest.json`**: thêm `"providers/ProviderX.js"` vào mảng `subfiles` (đúng vị trí trước `providers/Providers.js`)
+2. **Cập nhật `install.ps1`**: thêm `"providers/ProviderX.js"` vào mảng `$filesToDownload` (đúng vị trí)
 
 ### Pattern 2: Thêm component React mới
 
@@ -524,12 +545,11 @@ const buttonStyle = {
 
 ### Checklist trước khi release
 
-- Tất cả thay đổi đã được test local (`spicetify apply`)
+- Tất cả thay đổi đã được test local (`spicetify apply` / `spicetify -a refresh -n`)
 - `CHANGELOG.md` đã được cập nhật theo định dạng [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 - `version.json` đã được bump version number
-- `services/UpdateService.js` — `CURRENT_VERSION` đã được cập nhật
-- `manifest.json` và `install.ps1` đã được sync (nếu thêm/xóa file)
-- `services/UpdateService.js` — `UPDATE_FILES` đã được sync (nếu thêm/xóa file)
+- `services/UpdateService.js`: `CURRENT_VERSION` đã được cập nhật
+- `manifest.json` và `install.ps1` (`$filesToDownload`) đã được sync (nếu thêm/xóa file)
 - Tất cả key i18n mới đã có ít nhất trong `LangEN.js` và `LangVI.js`
 - Commit release với format: `release v<version>: <summary>`
 
@@ -537,8 +557,8 @@ const buttonStyle = {
 
 ```json
 {
-    "version": "1.8.0",
-    "releaseDate": "2026-06-05"
+    "version": "2.0.0",
+    "releaseDate": "2026-12-13"
 }
 ```
 
@@ -546,13 +566,7 @@ const buttonStyle = {
 
 ```javascript
 // Sửa CURRENT_VERSION:
-CURRENT_VERSION: "1.8.0",
-
-// Nếu có thêm file mới, thêm vào UPDATE_FILES:
-UPDATE_FILES: [
-    // ... existing files ...
-    "providers/ProviderX.js",
-],
+CURRENT_VERSION: "2.0.0",
 ```
 
 ---
@@ -594,24 +608,28 @@ Tuân thủ [Conventional Commits](https://www.conventionalcommits.org/):
 | `translator`  | Translator.js, GeminiClient       |
 | `video`       | Video background/manager          |
 | `mini-lyrics` | PiP mini lyrics                   |
-| `parser`      | LRCParser                         |
+| `amll`        | AMLL-TTML-DB provider             |
+| `artwork`     | Split Artwork Panel & controls    |
+| `kawarp`      | Kawarp WebGL2 background          |
+| `karaoke`     | Word-by-word karaoke & duet sync  |
+| `parser`      | LRCParser, TTMLParser, Lyricsfile |
 | *(để trống)*  | Thay đổi không thuộc scope cụ thể |
 
 
 ### Ví dụ
 
 ```
-feat: integrate NetEase provider with manual search modal
+feat: integrate AMLL TTML provider and word-by-word karaoke engine
 fix(installer): sync file list in install.ps1 with manifest.json
-docs: update AGENTS.md with namespace instructions
+docs: update README and CHANGELOG for v2.0.0 release
 style(settings): remove hardcoded hex colors, use theme variables
-chore: bump version to 1.8.0
+chore: bump version to 2.0.0
 ```
 
 ### Commit message release
 
 ```
-release v1.8.0: NetEase provider, theme consistency, video blur
+release v2.0.0: word-by-word karaoke, split artwork panel, Kawarp background
 ```
 
 Commit message release nên tóm tắt 2-4 thay đổi lớn nhất trong version đó.
@@ -647,7 +665,7 @@ Commit message release nên tóm tắt 2-4 thay đổi lớn nhất trong versio
 rg "console\.log" --glob "*.js" --glob "!services/GeminiClient.js"
 
 # Test local lần cuối
-Copy-Item -Recurse -Force "." "$env:LOCALAPPDATA\spicetify\CustomApps\lyrics-plus"
+Copy-Item -Recurse -Force "." "$env:APPDATA\spicetify\CustomApps\lyrics-plus"
 spicetify apply
 ```
 
@@ -682,7 +700,7 @@ Dùng `Spicetify.CosmosAsync` thay vì `fetch()` trực tiếp. Spotify Electron
 ### Dịch không hoạt động
 
 1. Kiểm tra API key đã được cấu hình trong Settings → Translation
-2. Kiểm tra model được chọn có hỗ trợ không (mặc định: `gemini-3.1-flash-lite`)
+2. Kiểm tra model được chọn có hỗ trợ không (mặc định: `gemini-3.6-flash` cho dịch và `gemini-3.5-flash-lite` cho phiên âm)
 3. Mở DevTools Console xem có lỗi 429 (rate limit) hoặc lỗi API không
 4. Nếu dùng endpoint custom, đảm bảo endpoint tương thích OpenAI API format
 
@@ -695,4 +713,4 @@ Dùng `Spicetify.CosmosAsync` thay vì `fetch()` trực tiếp. Spotify Electron
 
 ---
 
-*Tài liệu được cập nhật lần cuối: 2026-06-05*
+*Tài liệu được cập nhật lần cuối: 2026-12-13*

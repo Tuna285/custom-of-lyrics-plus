@@ -157,9 +157,13 @@ const Utils = {
 
 		// Create cache key from lyrics text (prefer originalText if any line has been translated)
 		const hasOriginalText = lyrics.some((line) => line?.originalText);
-		const rawLyrics = hasOriginalText
-			? lyrics.map((line) => line?.originalText || line?.text || "").join(" ")
-			: lyrics.map((line) => line?.text || "").join(" ");
+		const extractLineText = (line) => {
+			const val = hasOriginalText ? line?.originalText || line?.text : line?.text;
+			if (typeof val === "string") return val;
+			if (Array.isArray(val)) return val.map((w) => w?.word || "").join("");
+			return "";
+		};
+		const rawLyrics = lyrics.map(extractLineText).join(" ");
 
 		const cacheKey = rawLyrics.substring(0, 200); // Use first 200 chars as cache key
 
@@ -675,6 +679,398 @@ const Utils = {
 				rootStyle.removeProperty(cssVar);
 			}
 		}
+	},
+
+	/**
+	 * Preserves and realigns word-by-word karaoke timing & vocal metadata across lyric edits.
+	 * @param {object|null} sourceLine
+	 * @param {string} newOrigText
+	 * @param {number|undefined} newStartTime
+	 * @param {number|undefined} nextLineStartTime
+	 * @returns {object}
+	 */
+	realignEditedLine(sourceLine, newOrigText, newStartTime, nextLineStartTime) {
+		const trimmedNew = String(newOrigText || "").trim() || "♪";
+		const hasNewStart = Number.isFinite(Number(newStartTime));
+		const startMs = hasNewStart
+			? Math.max(0, Math.round(Number(newStartTime)))
+			: (Number.isFinite(Number(sourceLine?.startTime)) ? Number(sourceLine.startTime) : 0);
+
+		if (!sourceLine) {
+			return { text: trimmedNew, originalText: trimmedNew, startTime: startMs };
+		}
+
+		const oldStart = Number.isFinite(Number(sourceLine.startTime)) ? Number(sourceLine.startTime) : startMs;
+		const deltaMs = hasNewStart ? startMs - oldStart : 0;
+		const shiftWordsList = (arr) =>
+			arr.map((w) => {
+				const wStart = Number.isFinite(Number(w.startTime)) ? Math.max(0, Math.round(Number(w.startTime) + deltaMs)) : startMs;
+				const wEnd = Number.isFinite(Number(w.endTime))
+					? Math.max(wStart, Math.round(Number(w.endTime) + deltaMs))
+					: wStart + Math.max(0, Math.round(Number(w.time) || 0));
+				return {
+					...w,
+					startTime: wStart,
+					endTime: wEnd,
+					time: Math.max(0, wEnd - wStart),
+				};
+			});
+
+		const baseEndMs = Number.isFinite(Number(sourceLine.endTime))
+			? Math.max(startMs, Math.round(Number(sourceLine.endTime) + deltaMs))
+			: undefined;
+
+		let nextBgVocal = sourceLine.bgVocal;
+		if (nextBgVocal && typeof nextBgVocal === "object") {
+			const bgStart = Number.isFinite(Number(nextBgVocal.startTime))
+				? Math.max(0, Math.round(Number(nextBgVocal.startTime) + deltaMs))
+				: startMs;
+			const bgEnd = Number.isFinite(Number(nextBgVocal.endTime))
+				? Math.max(bgStart, Math.round(Number(nextBgVocal.endTime) + deltaMs))
+				: (baseEndMs ?? bgStart);
+			nextBgVocal = {
+				...nextBgVocal,
+				startTime: bgStart,
+				endTime: bgEnd,
+				...(Array.isArray(nextBgVocal.words) && nextBgVocal.words.length > 0
+					? { words: shiftWordsList(nextBgVocal.words) }
+					: {}),
+			};
+		}
+
+		const vocalMeta = {
+			...(baseEndMs !== undefined ? { endTime: baseEndMs } : {}),
+			...(sourceLine.performer ? { performer: sourceLine.performer } : {}),
+			...(sourceLine.agent ? { agent: sourceLine.agent } : {}),
+			...(sourceLine.agentType ? { agentType: sourceLine.agentType } : {}),
+			...(sourceLine.isBackground ? { isBackground: true } : {}),
+			...(nextBgVocal ? { bgVocal: nextBgVocal } : {}),
+		};
+
+		const rawOldOrig = sourceLine.originalText !== undefined && sourceLine.originalText !== null ? sourceLine.originalText : sourceLine.text;
+		const oldOrigPlain = this.extractPlainText(rawOldOrig);
+		const oldWords = Array.isArray(sourceLine.words) && sourceLine.words.length > 0
+			? sourceLine.words
+			: (Array.isArray(sourceLine.text) && sourceLine.text.length > 0 ? sourceLine.text : null);
+
+		if (!oldWords) {
+			const preservedText = trimmedNew === oldOrigPlain && typeof rawOldOrig === "string" && rawOldOrig ? rawOldOrig : trimmedNew;
+			return {
+				text: preservedText,
+				originalText: preservedText,
+				startTime: startMs,
+				...vocalMeta,
+			};
+		}
+
+		const shiftedWords = deltaMs === 0 ? oldWords.map((w) => ({ ...w })) : shiftWordsList(oldWords);
+
+		if (trimmedNew === oldOrigPlain) {
+			const preservedText = typeof rawOldOrig === "string" && rawOldOrig ? rawOldOrig : trimmedNew;
+			return {
+				text: preservedText,
+				originalText: preservedText,
+				startTime: startMs,
+				words: shiftedWords,
+				...vocalMeta,
+			};
+		}
+
+		const hasWhitespace = /\s/.test(trimmedNew);
+		const newTokens = hasWhitespace
+			? (trimmedNew.match(/\S+\s*/g) || [trimmedNew])
+			: Array.from(trimmedNew);
+
+		let nextWords;
+		if (newTokens.length === shiftedWords.length) {
+			nextWords = shiftedWords.map((w, idx) => ({
+				...w,
+				word: newTokens[idx],
+			}));
+		} else {
+			const firstWordStart = Number.isFinite(Number(shiftedWords[0]?.startTime)) ? Number(shiftedWords[0].startTime) : startMs;
+			const lastOld = shiftedWords[shiftedWords.length - 1];
+			const lastWordEnd = Number.isFinite(Number(lastOld?.endTime))
+				? Number(lastOld.endTime)
+				: (Number(lastOld?.startTime ?? firstWordStart) + Math.max(0, Number(lastOld?.time) || 350));
+			const fallbackNext = Number.isFinite(Number(nextLineStartTime)) && Number(nextLineStartTime) > firstWordStart
+				? Number(nextLineStartTime)
+				: firstWordStart + Math.max(600, newTokens.length * 280);
+			const winStart = Math.max(0, firstWordStart);
+			const winEnd = Math.max(winStart + 200, baseEndMs ?? Math.max(lastWordEnd, fallbackNext));
+			const totalSpan = winEnd - winStart;
+			const weights = newTokens.map((t) => Math.max(1, t.replace(/\s+/g, "").length));
+			const totalWeight = weights.reduce((s, v) => s + v, 0) || 1;
+			let acc = 0;
+			let cursor = winStart;
+			nextWords = newTokens.map((tok, idx) => {
+				acc += weights[idx];
+				const isLast = idx === newTokens.length - 1;
+				const end = isLast ? winEnd : Math.round(winStart + (totalSpan * acc) / totalWeight);
+				const wStart = cursor;
+				const wEnd = Math.max(wStart, Math.min(winEnd, end));
+				cursor = wEnd;
+				return {
+					word: tok,
+					startTime: wStart,
+					endTime: wEnd,
+					time: Math.max(0, wEnd - wStart),
+				};
+			});
+		}
+
+		return {
+			text: trimmedNew,
+			originalText: trimmedNew,
+			startTime: startMs,
+			words: nextWords,
+			...vocalMeta,
+		};
+	},
+
+	/**
+	 * Check whether a string contains CJK (Japanese/Chinese/Korean) script characters.
+	 * @param {string} s
+	 * @returns {boolean}
+	 */
+	hasCjkScript(s) {
+		return /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(s || "");
+	},
+
+	/**
+	 * Convert Hiragana/Katakana characters to lowercase Hepburn-like Romaji.
+	 * Leaves Kanji/Hangul/Latin characters intact (lowercased).
+	 * @param {string} text
+	 * @returns {string}
+	 */
+	kanaToRomaji(text) {
+		if (!text) return "";
+		const hira = String(text)
+			.toLowerCase()
+			.replace(/[\u30a1-\u30f6]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0x60))
+			.replace(/\u30f4/g, "ゔ");
+		const DI = {
+			きゃ: "kya", きゅ: "kyu", きょ: "kyo",
+			しゃ: "sha", しゅ: "shu", しょ: "sho", しぇ: "she",
+			ちゃ: "cha", ちゅ: "chu", ちょ: "cho", ちぇ: "che",
+			にゃ: "nya", にゅ: "nyu", にょ: "nyo",
+			ひゃ: "hya", ひゅ: "hyu", ひょ: "hyo",
+			みゃ: "mya", みゅ: "myu", みょ: "myo",
+			りゃ: "rya", りゅ: "ryu", りょ: "ryo",
+			ぎゃ: "gya", ぎゅ: "gyu", ぎょ: "gyo",
+			じゃ: "ja", じゅ: "ju", じょ: "jo", じぇ: "je",
+			ぢゃ: "ja", ぢゅ: "ju", ぢょ: "jo",
+			びゃ: "bya", びゅ: "byu", びょ: "byo",
+			ぴゃ: "pya", ぴゅ: "pyu", ぴょ: "pyo",
+			ふぁ: "fa", ふぃ: "fi", ふぇ: "fe", ふぉ: "fo", ふゅ: "fyu",
+			てぃ: "ti", でぃ: "di", とぅ: "tu", どぅ: "du",
+			うぃ: "wi", うぇ: "we", うぉ: "wo",
+			つぁ: "tsa", つぃ: "tsi", つぇ: "tse", つぉ: "tso",
+			ゔぁ: "va", ゔぃ: "vi", ゔぇ: "ve", ゔぉ: "vo", ゔゅ: "vyu",
+		};
+		const MO = {
+			あ: "a", い: "i", う: "u", え: "e", お: "o",
+			か: "ka", き: "ki", く: "ku", け: "ke", こ: "ko",
+			さ: "sa", し: "shi", す: "su", せ: "se", そ: "so",
+			た: "ta", ち: "chi", つ: "tsu", て: "te", と: "to",
+			な: "na", に: "ni", ぬ: "nu", ね: "ne", の: "no",
+			は: "ha", ひ: "hi", ふ: "fu", へ: "he", ほ: "ho",
+			ま: "ma", み: "mi", む: "mu", め: "me", も: "mo",
+			や: "ya", ゆ: "yu", よ: "yo",
+			ら: "ra", り: "ri", る: "ru", れ: "re", ろ: "ro",
+			わ: "wa", ゐ: "wi", ゑ: "we", を: "o", ん: "n",
+			が: "ga", ぎ: "gi", ぐ: "gu", げ: "ge", ご: "go",
+			ざ: "za", じ: "ji", ず: "zu", ぜ: "ze", ぞ: "zo",
+			だ: "da", ぢ: "ji", づ: "zu", で: "de", ど: "do",
+			ば: "ba", び: "bi", ぶ: "bu", べ: "be", ぼ: "bo",
+			ぱ: "pa", ぴ: "pi", ぷ: "pu", ぺ: "pe", ぽ: "po",
+			ゔ: "vu", ぁ: "a", ぃ: "i", ぅ: "u", ぇ: "e", ぉ: "o",
+			ゃ: "ya", ゅ: "yu", ょ: "yo", ゎ: "wa",
+		};
+		const readSyl = (idx) => {
+			if (idx + 1 < hira.length && DI[hira.slice(idx, idx + 2)]) {
+				return { rom: DI[hira.slice(idx, idx + 2)], len: 2 };
+			}
+			const ch = hira[idx];
+			return MO[ch] ? { rom: MO[ch], len: 1 } : null;
+		};
+		let out = "";
+		for (let i = 0; i < hira.length; i++) {
+			const ch = hira[i];
+			if (ch === "ー") continue;
+			if (ch === "っ") {
+				const next = readSyl(i + 1);
+				if (next && /^[bcdfghjklmnpqrstvwxyz]/.test(next.rom)) {
+					out += next.rom.startsWith("ch") ? "t" : next.rom[0];
+				}
+				continue;
+			}
+			const syl = readSyl(i);
+			if (syl) {
+				out += syl.rom;
+				i += syl.len - 1;
+			} else {
+				out += ch;
+			}
+		}
+		return out;
+	},
+
+	/**
+	 * Normalize text for title/artist similarity comparisons (NFKD + punctuation stripped).
+	 * @param {string} s
+	 * @returns {string}
+	 */
+	normalizeMatchText(s) {
+		return (s || "")
+			.toLowerCase()
+			.normalize("NFKD")
+			.replace(/[\u0300-\u036f]/g, "")
+			.replace(/[^\p{L}\p{N}\s]/gu, " ")
+			.replace(/\s+/g, " ")
+			.trim();
+	},
+
+	/**
+	 * Compute normalized Levenshtein similarity in [0, 1].
+	 * @param {string} a
+	 * @param {string} b
+	 * @returns {number}
+	 */
+	levenshteinSimilarity(a, b) {
+		const sa = this.normalizeMatchText(a);
+		const sb = this.normalizeMatchText(b);
+		if (!sa || !sb) return 0;
+		if (sa === sb) return 1;
+		const maxLen = Math.max(sa.length, sb.length);
+		const dp = Array.from({ length: sa.length + 1 }, () => new Array(sb.length + 1).fill(0));
+		for (let i = 0; i <= sa.length; i++) dp[i][0] = i;
+		for (let j = 0; j <= sb.length; j++) dp[0][j] = j;
+		for (let i = 1; i <= sa.length; i++) {
+			for (let j = 1; j <= sb.length; j++) {
+				dp[i][j] = sa[i - 1] === sb[j - 1]
+					? dp[i - 1][j - 1]
+					: 1 + Math.min(dp[i - 1][j], dp[i][j - 1], dp[i - 1][j - 1]);
+			}
+		}
+		return 1 - dp[sa.length][sb.length] / maxLen;
+	},
+
+	/**
+	 * Split a multi-artist credit string into normalized individual artist names.
+	 * @param {string} raw
+	 * @returns {string[]}
+	 */
+	splitArtistNames(raw) {
+		return (raw || "")
+			.split(/\s*(?:,|&|\/|;|、|・|×|\bfeat\.?\b|\bft\.?\b|\bwith\b)\s*/i)
+			.map((s) => this.normalizeMatchText(s))
+			.filter(Boolean);
+	},
+
+	/**
+	 * Compare candidate artist string against reference artist string with word-boundary
+	 * safety and Japanese Kana->Romaji matching (e.g. "とた" <-> "Tota").
+	 * @param {string} candArtist
+	 * @param {string} infoArtist
+	 * @returns {{ matched: boolean, sim: number, romajiMatched: boolean, scriptMismatch: boolean }}
+	 */
+	matchArtistNames(candArtist, infoArtist) {
+		const infoParts = this.splitArtistNames(infoArtist);
+		const candParts = this.splitArtistNames(candArtist);
+		const scriptMismatch = this.hasCjkScript(infoArtist) !== this.hasCjkScript(candArtist);
+		if (!infoParts.length || !candParts.length) {
+			return { matched: false, sim: 0, romajiMatched: false, scriptMismatch };
+		}
+
+		const hasKana = (s) => /[\u3040-\u30ff]/.test(s || "");
+		const wordBoundaryMatch = (a, b) => {
+			if (!a || !b) return false;
+			if (a === b) return true;
+			const shorter = a.length <= b.length ? a : b;
+			const longer = a.length <= b.length ? b : a;
+			return shorter.length >= 2 && ` ${longer} `.includes(` ${shorter} `);
+		};
+
+		let bestSim = 0;
+		let matched = false;
+		let romajiMatched = false;
+
+		for (const ia of infoParts) {
+			const iaRom = hasKana(ia) ? this.normalizeMatchText(this.kanaToRomaji(ia)) : "";
+			for (const ca of candParts) {
+				const sim = this.levenshteinSimilarity(ca, ia);
+				if (sim > bestSim) bestSim = sim;
+				if (wordBoundaryMatch(ca, ia) || sim >= 0.72) {
+					matched = true;
+				}
+				const caRom = hasKana(ca) ? this.normalizeMatchText(this.kanaToRomaji(ca)) : "";
+				const pairs = [
+					[caRom, ia],
+					[ca, iaRom],
+					[caRom, iaRom],
+				];
+				for (const [x, y] of pairs) {
+					if (!x || !y) continue;
+					const rSim = this.levenshteinSimilarity(x, y);
+					if (rSim > bestSim) bestSim = rSim;
+					if (wordBoundaryMatch(x, y) || rSim >= 0.78) {
+						matched = true;
+						romajiMatched = true;
+					}
+				}
+			}
+		}
+
+		return { matched, sim: bestSim, romajiMatched, scriptMismatch };
+	},
+
+	/**
+	 * Compute relevance tier (0 best .. 3 worst) and continuous tiebreak score
+	 * for ManualSearchModal result ranking against the active track info.
+	 * @param {{ title?: string, artist?: string, durationMs?: number }} item
+	 * @param {{ title?: string, artist?: string, duration?: number }} info
+	 * @returns {{ tier: number, score: number }}
+	 */
+	scoreManualSearchItem(item, info) {
+		if (!info?.title) return { tier: 0, score: 0 };
+		const stripNoise = (t) => {
+			const noExtra = this.removeExtraInfo(t || "");
+			return this.removeSongFeat(noExtra).replace(/\s*[\[(][^)\]]*[\])]\s*$/g, "").trim() || (t || "");
+		};
+		const normCandRaw = this.normalizeMatchText(item?.title || "");
+		const normCandStrip = this.normalizeMatchText(stripNoise(item?.title || ""));
+		const normInfoRaw = this.normalizeMatchText(info.title || "");
+		const normInfoStrip = this.normalizeMatchText(stripNoise(info.title || ""));
+
+		const rawTitleSim = this.levenshteinSimilarity(normCandRaw, normInfoRaw);
+		const stripTitleSim = this.levenshteinSimilarity(normCandStrip, normInfoStrip);
+		const startsWithInfo = Boolean(normInfoStrip && normCandRaw.startsWith(normInfoStrip));
+		const titleSim = Math.max(rawTitleSim, stripTitleSim, startsWithInfo ? 0.85 : 0);
+		const titleOk = titleSim >= 0.72 || startsWithInfo;
+
+		const am = this.matchArtistNames(item?.artist || "", info.artist || "");
+		const hasDur = (info.duration || 0) > 0 && (item?.durationMs || 0) > 0;
+		const durDiffSec = hasDur ? Math.abs(item.durationMs - info.duration) / 1000 : 0;
+		const titleScriptDiff = this.hasCjkScript(info.title) !== this.hasCjkScript(item?.title || "");
+		const instRegex = /\b(instrumental|karaoke|off\s*vocal|inst\.?)\b/i;
+		const instPenalty = !instRegex.test(info.title || "") && instRegex.test(item?.title || "") ? 0.25 : 0;
+
+		let tier = 3;
+		if (titleOk && am.matched && (!hasDur || durDiffSec <= 15)) {
+			tier = 0;
+		} else if (
+			(am.matched && (titleSim >= 0.45 || titleScriptDiff) && (!hasDur || durDiffSec <= 25)) ||
+			(titleOk && am.scriptMismatch && (!hasDur || durDiffSec <= 5))
+		) {
+			tier = 1;
+		} else if (titleOk && (!hasDur || durDiffSec <= 30)) {
+			tier = 2;
+		}
+
+		const durScore = hasDur ? Math.max(0, 1 - durDiffSec / 20) : 0.6;
+		const score = titleSim * 0.45 + am.sim * 0.35 + durScore * 0.2 - instPenalty;
+		return { tier, score };
 	},
 };
 
